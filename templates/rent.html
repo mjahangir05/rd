@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% from "macros.html" import monthnav, pill, pay_form, csrf %}
+{% block title %}Rent{% endblock %}
+{% block body %}
+<div class="page-head">
+  <div><div class="caps muted">Rent</div><h1>{{ nav.label }}</h1><div class="sub">Rent is due on the 1st unless a different day was agreed.</div></div>
+  {{ monthnav(nav, 'rent', {'status': status, 'operator': op}) }}
+</div>
+
+<div class="toolbar">
+  <div class="chips" role="group" aria-label="Status">
+    {% for k, lbl in [('all','All'),('paid','Paid'),('due','Due'),('overdue','Overdue')] %}
+      <a class="chip {{ 'on' if status == k }}" href="{{ url_for('rent', month=p, status=k, operator=op) }}">{{ lbl }}<span class="n">{{ counts[k] }}</span></a>
+    {% endfor %}
+  </div>
+  {% if current_user.is_owner %}
+  <form method="get" style="margin-left:auto">
+    <input type="hidden" name="month" value="{{ p }}"><input type="hidden" name="status" value="{{ status }}">
+    <label class="f">Accountant
+      <select name="operator" onchange="this.form.submit()">
+        <option value="">All accountants</option>
+        {% for o in operators %}<option value="{{ o.id }}" {{ 'selected' if op == o.id|string }}>{{ o.name }}</option>{% endfor %}
+      </select>
+    </label>
+  </form>
+  {% endif %}
+</div>
+
+{% macro rentrows(rows) %}
+  {% for r in rows %}{% set c = r.c %}{% set t = c.tenancy %}
+  <tr id="c{{ c.id }}">
+    <td><a href="{{ url_for('property_detail', pid=t.property.id) }}"><strong>{{ t.property.name }}</strong></a><div class="muted small">{{ t.property.operator.name if t.property.operator else 'No accountant' }}</div></td>
+    <td>{{ t.tenant.name }}</td>
+    <td>{{ c.due_date|d('%-d %b') }}{% if c.period != p %} <span class="muted small">{{ c.due_date.year }}</span>{% endif %}</td>
+    <td class="num fig" style="font-size:20px">{{ c.amount|money }}</td>
+    <td>{{ pill(r.st) }}{% if c.paid_on %}<div class="muted small">{{ c.paid_on|d('%-d %b %Y') }}{% if c.method %} · {{ c.method.name }}{% endif %}</div>{% endif %}</td>
+    <td class="num">
+      {% if c.paid_on %}
+        <form class="inline" method="post" action="{{ url_for('undo', cid=c.id) }}" onsubmit="return confirm('Undo this payment?')">{{ csrf() }}<input type="hidden" name="next" value="{{ request.full_path }}"><button class="btn-link" type="submit">Undo</button></form>
+      {% else %}
+        <button class="btn" type="button" onclick="rdOpen('c{{ c.id }}-form')">Mark paid</button>
+      {% endif %}
+    </td>
+  </tr>
+  {% if not c.paid_on %}
+  <tr class="formrow" id="c{{ c.id }}-form" hidden><td colspan="6">{{ pay_form(c, methods, today, request.full_path) }}</td></tr>
+  {% endif %}
+  {% endfor %}
+{% endmacro %}
+
+<section class="panel">
+  <div class="tbl-wrap"><table class="lux">
+    <thead><tr><th>Property</th><th>Tenant</th><th>Due</th><th class="num">Amount</th><th>Status</th><th class="num">Action</th></tr></thead>
+    <tbody>
+      {{ rentrows(rows) }}
+      {% if not rows %}<tr><td colspan="6" class="empty">No rent {{ 'matches this filter' if status != 'all' else 'is due this month' }}.</td></tr>{% endif %}
+    </tbody>
+  </table></div>
+</section>
+
+{% if earlier %}
+<section class="panel" style="margin-top:24px">
+  <div class="panel-head"><h2>Unpaid from earlier months</h2><span class="muted">{{ earlier|length }} · {{ earlier|map(attribute='c')|sum(attribute='amount')|money }}</span></div>
+  <div class="tbl-wrap"><table class="lux">
+    <thead><tr><th>Property</th><th>Tenant</th><th>Due</th><th class="num">Amount</th><th>Status</th><th class="num">Action</th></tr></thead>
+    <tbody>{{ rentrows(earlier) }}</tbody>
+  </table></div>
+</section>
+{% endif %}
+{% endblock %}
+{% block scripts %}{% include "_paycover.html" %}{% endblock %}

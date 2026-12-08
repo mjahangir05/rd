@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Sign in{% endblock %}
+{% block head %}<style>main{max-width:none;padding:0}</style>{% endblock %}
+{% block body %}
+<div class="login">
+  <div class="login-side">
+    <div class="brand"><span class="mark" aria-hidden="true">R</span><span class="word">RENTDESK</span></div>
+    <div>
+      <div class="tag">Every rent, every rupee, in one place.</div>
+      <p style="font-size:18px;color:#DCEBE5;max-width:520px">Record payments, see who is overdue and know how much cash is in hand, from any phone or laptop.</p>
+    </div>
+    <div class="caps" style="color:#B9D6CC">Rent · Expenses · Cash in hand</div>
+  </div>
+  <div class="login-main">
+    <form class="login-card" method="post" action="{{ url_for('login') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <div><h1>Sign in</h1><div class="muted" style="margin-top:6px">For the owner and accountants.</div></div>
+      {% if error %}<div class="flash flash-error" role="alert" style="margin:0">{{ error }}</div>{% endif %}
+      <label class="f">Email<input type="email" name="email" value="{{ email }}" autocomplete="username" required autofocus></label>
+      <label class="f">Password<input type="password" name="password" autocomplete="current-password" required></label>
+      <label class="check"><input type="checkbox" name="remember" value="1" checked>Keep me signed in on this device</label>
+      <button class="btn btn-big" type="submit">Sign in</button>
+      <div class="muted small" style="border-top:1px solid var(--line-2);padding-top:16px">Forgot your password? Ask the owner to reset it from Admin → People.</div>
+    </form>
+  </div>
+</div>
+{% endblock %}

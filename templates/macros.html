@@ -1,0 +1,36 @@
+{% macro csrf() %}<input type="hidden" name="_csrf" value="{{ csrf_token() }}">{% endmacro %}
+
+{% macro monthnav(nav, endpoint, extra={}) %}
+<div class="monthnav" aria-label="Month">
+  <a href="{{ url_for(endpoint, month=nav.prev, **extra) }}" aria-label="Previous month">‹</a>
+  <span class="lbl">{{ nav.label }}</span>
+  {% if nav.next %}<a href="{{ url_for(endpoint, month=nav.next, **extra) }}" aria-label="Next month">›</a>{% else %}<span class="off" aria-hidden="true">›</span>{% endif %}
+</div>
+{% endmacro %}
+
+{% macro pill(st) %}{% if st %}<span class="pill pill-{{ st[0] }}">{{ st[1] }}{% if st[0] == 'overdue' and st[2] %} · {{ st[2] }}d{% endif %}</span>{% endif %}{% endmacro %}
+
+{% macro method_select(methods, name='method_id', selected=None, blank=False) %}
+<select name="{{ name }}">
+  {% if blank %}<option value="">—</option>{% endif %}
+  {% for m in methods %}<option value="{{ m.id }}" {{ 'selected' if selected == m.id }}>{{ m.name }}</option>{% endfor %}
+</select>
+{% endmacro %}
+
+{% macro pay_form(c, methods, today, next) %}
+<form method="post" action="{{ url_for('pay', cid=c.id) }}" class="payform" data-period="{{ c.period }}" data-rent="{{ c.tenancy.monthly_rent }}" data-first="{{ c.amount }}" data-end="{{ c.tenancy.end_date.strftime('%Y-%m') if c.tenancy.end_date else '' }}">
+  {{ csrf() }}<input type="hidden" name="next" value="{{ next }}">
+  <div class="grid-form">
+    <label class="f">Paid on<input type="date" name="paid_on" value="{{ today.isoformat() }}" required></label>
+    <label class="f">Paid with{{ method_select(methods) }}</label>
+    <label class="f">Months covered
+      <select name="months">{% for n in (1,2,3,6,12) %}<option value="{{ n }}">{{ n }}{{ ' month' if n == 1 else ' months' }}</option>{% endfor %}</select>
+    </label>
+    <label class="f">Note<input type="text" name="note" placeholder="Optional"></label>
+  </div>
+  <div class="form-actions">
+    <button class="btn btn-big" type="submit">Save payment</button>
+    <span class="muted cover"></span>
+  </div>
+</form>
+{% endmacro %}

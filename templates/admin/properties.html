@@ -1,0 +1,47 @@
+{% extends "admin/_layout.html" %}
+{% from "macros.html" import csrf %}
+{% block heading %}Properties{% endblock %}
+{% block sub %}{{ properties|rejectattr('archived')|list|length }} active. A new property is vacant until you add a tenant.{% endblock %}
+{% macro propfields(p=None) %}
+<div class="grid-form">
+  <label class="f">Name<input type="text" name="name" value="{{ p.name if p else '' }}" required placeholder="e.g. Flat 2B, Pune"></label>
+  <label class="f">Address<input type="text" name="address" value="{{ p.address or '' if p else '' }}"></label>
+  <label class="f">City<input type="text" name="city" value="{{ p.city or '' if p else '' }}"></label>
+  <label class="f">Country<input type="text" name="country" value="{{ p.country if p else 'India' }}"></label>
+  <label class="f">Accountant who collects
+    <select name="operator_id"><option value="">None</option>
+      {% for o in operators %}<option value="{{ o.id }}" {{ 'selected' if p and p.operator_id == o.id }}>{{ o.name }}</option>{% endfor %}</select></label>
+  <label class="f">Notes<input type="text" name="notes" value="{{ p.notes or '' if p else '' }}"></label>
+</div>
+{% endmacro %}
+{% block content %}
+<details class="drawer" id="add" style="margin-bottom:24px">
+  <summary class="btn-gold btn-big">+ Add property</summary>
+  <div class="drawer-body">
+    <h3 style="margin-bottom:16px">New property</h3>
+    <form method="post" action="{{ url_for('add_property') }}">{{ csrf() }}{{ propfields() }}
+      <div class="form-actions"><button class="btn btn-big" type="submit">Save property</button></div></form>
+  </div>
+</details>
+<section class="panel"><div class="tbl-wrap"><table class="lux">
+  <thead><tr><th>Property</th><th>City</th><th>Accountant</th><th>Status</th><th>Tenant</th><th class="num"></th></tr></thead>
+  <tbody>
+  {% for p in properties %}{% set t = p.active_tenancy(today) %}
+    <tr id="p{{ p.id }}" class="{{ 'dim' if p.archived }}">
+      <td><a href="{{ url_for('property_detail', pid=p.id) }}"><strong>{{ p.name }}</strong></a><div class="muted small">{{ p.address or '' }}</div></td>
+      <td>{{ p.city or '' }}</td>
+      <td>{{ p.operator.name if p.operator else '' }}</td>
+      <td>{% if p.archived %}<span class="pill pill-off">Archived</span>{% elif t %}<span class="pill pill-paid">Let</span>{% else %}<span class="pill pill-vacant">Vacant</span>{% endif %}</td>
+      <td>{% if t %}{{ t.tenant.name }}{% elif not p.archived %}<a href="{{ url_for('admin_tab', tab='tenants', property=p.id) }}#add">Add tenant</a>{% endif %}</td>
+      <td class="num"><div class="row-actions">
+        <button class="btn-line btn-sm" type="button" onclick="rdOpen('p{{ p.id }}-form')">Edit</button>
+        {% if p.archived or not t %}<form class="inline" method="post" action="{{ url_for('archive_property', pid=p.id) }}">{{ csrf() }}<button class="btn-link" type="submit">{{ 'Restore' if p.archived else 'Archive' }}</button></form>{% endif %}
+      </div></td>
+    </tr>
+    <tr class="formrow" id="p{{ p.id }}-form" hidden><td colspan="6">
+      <form method="post" action="{{ url_for('edit_property', pid=p.id) }}">{{ csrf() }}{{ propfields(p) }}
+        <div class="form-actions"><button class="btn" type="submit">Save</button><button class="btn-link" type="button" onclick="rdOpen('p{{ p.id }}-form')">Cancel</button></div></form>
+    </td></tr>
+  {% else %}<tr><td colspan="6" class="empty">No properties yet.</td></tr>{% endfor %}
+  </tbody></table></div></section>
+{% endblock %}

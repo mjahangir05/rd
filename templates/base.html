@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}RentDesk{% endblock %} · RentDesk</title>
+<script>try{if(localStorage.getItem('rentdesk-hide')==='1')document.documentElement.classList.add('hide-amt')}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600&family=Jost:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+{% block head %}{% endblock %}
+</head>
+<body>
+{% if current_user.is_authenticated %}
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="{{ url_for('dashboard') }}"><span class="mark" aria-hidden="true">R</span><span class="word">RENTDESK</span></a>
+    {% set ep = request.endpoint or '' %}
+    <nav class="nav" aria-label="Main">
+      <a href="{{ url_for('dashboard') }}" class="{{ 'on' if ep in ('dashboard','property_detail') }}">Dashboard</a>
+      <a href="{{ url_for('rent') }}" class="{{ 'on' if ep == 'rent' }}">Rent</a>
+      <a href="{{ url_for('expenses') }}" class="{{ 'on' if ep == 'expenses' }}">Expenses</a>
+      <a href="{{ url_for('admin') }}" class="{{ 'on' if ep.startswith('admin') }}">Admin</a>
+    </nav>
+    <div class="top-right">
+      <button type="button" class="btn-line btn-sm" id="eye" aria-pressed="false" onclick="rdToggleHide()">Hide amounts</button>
+      <span class="who">{{ current_user.name }}</span>
+      <form class="inline" method="post" action="{{ url_for('logout') }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <button class="btn-line btn-sm" type="submit">Sign out</button>
+      </form>
+    </div>
+  </div>
+</header>
+{% endif %}
+<main>
+  {% with msgs = get_flashed_messages(with_categories=true) %}
+    {% for cat, msg in msgs %}<div class="flash flash-{{ cat }}" role="status">{{ msg }}</div>{% endfor %}
+  {% endwith %}
+  {% block body %}{% endblock %}
+</main>
+<script>
+function rdSyncEye(){var on=document.documentElement.classList.contains('hide-amt');var b=document.getElementById('eye');if(b){b.textContent=on?'Show amounts':'Hide amounts';b.setAttribute('aria-pressed',on)}document.dispatchEvent(new CustomEvent('rd-hide',{detail:on}))}
+function rdToggleHide(){var on=document.documentElement.classList.toggle('hide-amt');try{localStorage.setItem('rentdesk-hide',on?'1':'0')}catch(e){}rdSyncEye()}
+rdSyncEye();
+</script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

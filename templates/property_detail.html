@@ -1,0 +1,139 @@
+{% extends "base.html" %}
+{% from "macros.html" import pill, csrf, method_select %}
+{% block title %}{{ prop.name }}{% endblock %}
+{% block body %}
+<div class="page-head">
+  <div>
+    <div class="caps muted"><a href="{{ url_for('dashboard') }}">Dashboard</a> · Property</div>
+    <h1>{{ prop.name }}</h1>
+    <div class="sub">{{ [prop.address, prop.city, prop.country]|select|join(', ') }} · Accountant: {{ prop.operator.name if prop.operator else 'none' }}{% if prop.archived %} · <span class="pill pill-off">Archived</span>{% endif %}</div>
+  </div>
+  <div style="display:flex;gap:12px;flex-wrap:wrap">
+    {% if current_user.is_owner %}<a class="btn-line" href="{{ url_for('admin_tab', tab='properties') }}#p{{ prop.id }}">Edit property</a>{% endif %}
+    <a class="btn-gold" href="{{ url_for('expenses', property=prop.id) }}#add">Add expense</a>
+  </div>
+</div>
+
+<section class="hero">
+  {% if t %}
+  <div>
+    <div class="caps muted">Tenant</div>
+    <h2 style="font-size:32px;margin-top:6px">{{ t.tenant.name }}</h2>
+    <div class="muted" style="margin-top:8px">
+      {{ t.monthly_rent|money }} a month · due on the {{ t.due_day|ordinal }} · since {{ t.start_date|d('%b %Y') }}
+      · {{ 'until ' ~ t.end_date|d if t.end_date else 'no end date' }}
+    </div>
+    <div class="muted small" style="margin-top:4px">{{ [t.tenant.phone, t.tenant.email]|select|join(' · ') }}</div>
+    {% if advance_to %}<div style="margin-top:10px"><span class="pill pill-advance">Paid in advance to {{ period_label(advance_to, True) }}</span></div>{% endif %}
+  </div>
+  <div style="display:flex;gap:12px;flex-wrap:wrap">
+    <a class="btn-line" href="{{ url_for('admin_tab', tab='tenants') }}#t{{ t.id }}">Edit tenant</a>
+    <button class="btn-line" type="button" onclick="document.getElementById('end').hidden=!document.getElementById('end').hidden">End tenancy</button>
+  </div>
+  {% else %}
+  <div><div class="caps muted">Tenant</div><h2 style="font-size:32px;margin-top:6px">Vacant</h2><div class="muted" style="margin-top:8px">No one is renting this property now.</div></div>
+  {% if not prop.archived %}<a class="btn btn-big" href="{{ url_for('admin_tab', tab='tenants', property=prop.id) }}#add">Add tenant</a>{% endif %}
+  {% endif %}
+</section>
+
+{% if t %}
+<div class="panel" id="end" hidden style="margin-top:16px;border-top:3px solid var(--gold)">
+  <h3>End tenancy for {{ t.tenant.name }}</h3>
+  <p class="muted">No rent is charged after the move-out month. Anything still owed stays on record.</p>
+  <form method="post" action="{{ url_for('end_tenancy', tid=t.id) }}">
+    {{ csrf() }}<input type="hidden" name="next" value="{{ request.path }}">
+    <div class="grid-form"><label class="f">Move-out date<input type="date" name="end_date" value="{{ (t.end_date or today).isoformat() }}" required></label></div>
+    <div class="form-actions"><button class="btn" type="submit">End tenancy</button></div>
+  </form>
+</div>
+{% endif %}
+
+<div class="kpis">
+  <div class="kpi"><span class="caps muted">Collected this FY</span><span class="v fig">{{ ytd|money }}</span></div>
+  <div class="kpi"><span class="caps muted">Expenses this FY</span><span class="v fig">{{ ytd_exp|money }}</span></div>
+  <div class="kpi {{ 'alert' if arrears }}"><span class="caps muted">Arrears</span><span class="v fig">{{ arrears|money }}</span></div>
+  <div class="kpi"><span class="caps muted">Deposit held</span><span class="v fig">{{ (t.deposit.held if t and t.deposit else 0)|money }}</span>
+    <span class="s">{% if t and t.deposit %}received {{ t.deposit.received_on|d }}{% if t.deposit.method %} · {{ t.deposit.method.name }}{% endif %}{% elif t %}None recorded{% endif %}</span></div>
+</div>
+
+{% if prepaid %}
+<div class="note" style="margin-top:24px">Paid for months after the tenancy ended, to refund:
+  {% for c in prepaid %}{{ period_label(c.period, True) }} ({{ c.amount|money }}){{ ', ' if not loop.last }}{% endfor %}</div>
+{% endif %}
+
+{% if t and not t.deposit %}
+<details class="drawer" style="margin-top:24px">
+  <summary class="btn-line">Record a deposit</summary>
+  <div class="drawer-body">
+    <form method="post" action="{{ url_for('add_deposit', tid=t.id) }}">
+      {{ csrf() }}<input type="hidden" name="next" value="{{ request.path }}">
+      <div class="grid-form">
+        <label class="f">Amount ₹<input type="text" inputmode="numeric" name="amount" required></label>
+        <label class="f">Received on<input type="date" name="received_on" value="{{ t.start_date.isoformat() }}"></label>
+        <label class="f">Paid with{{ method_select(methods) }}</label>
+        <label class="f">Note<input type="text" name="note"></label>
+      </div>
+      <div class="form-actions"><button class="btn" type="submit">Save deposit</button></div>
+    </form>
+  </div>
+</details>
+{% endif %}
+
+{% for dep in refundable %}
+<section class="panel" style="margin-top:24px">
+  <div class="panel-head"><h2>Deposit refund · {{ dep.tenancy.tenant.name }}</h2><span class="fig" style="font-size:24px">{{ dep.amount|money }} held</span></div>
+  <details class="drawer">
+    <summary class="btn-line">Record deposit refund</summary>
+    <div class="drawer-body">
+      <form method="post" action="{{ url_for('deposit_refund', did=dep.id) }}">
+        {{ csrf() }}<input type="hidden" name="next" value="{{ request.path }}">
+        <div class="grid-form">
+          <label class="f">Refunded on<input type="date" name="refunded_on" value="{{ today.isoformat() }}"></label>
+          <label class="f">Deductions ₹<input type="text" inputmode="numeric" name="deductions" placeholder="0"></label>
+          <label class="f">Amount returned ₹<input type="text" inputmode="numeric" name="refunded_amount" placeholder="Deposit less deductions"></label>
+          <label class="f">Paid with{{ method_select(methods) }}</label>
+          <label class="f">Reason for deductions<input type="text" name="deduction_note" placeholder="e.g. set against arrears"></label>
+        </div>
+        <div class="form-actions"><button class="btn" type="submit">Save refund</button></div>
+      </form>
+    </div>
+  </details>
+</section>
+{% endfor %}
+
+<div class="two">
+  <section class="panel">
+    <div class="panel-head"><h2>Rent history</h2><a class="btn-line btn-sm" href="{{ url_for('rent') }}">Rent screen</a></div>
+    <div class="tbl-wrap"><table class="lux">
+      <thead><tr><th>Month</th><th class="num">Amount</th><th>Status</th><th>Paid on</th></tr></thead>
+      <tbody>
+      {% for c in charges[:24] %}
+        <tr><td style="white-space:nowrap">{{ period_label(c.period, True) }}{% if prop.tenancies|length > 1 %}<div class="muted small">{{ c.tenancy.tenant.name }}</div>{% endif %}</td><td class="num">{{ c.amount|money }}</td><td>{{ pill(charge_status(c, today)) }}</td>
+          <td class="muted small" style="white-space:nowrap">{{ c.paid_on|d }}{% if c.method %} · {{ c.method.name }}{% endif %}</td></tr>
+      {% else %}<tr><td colspan="4" class="empty">No rent recorded yet.</td></tr>{% endfor %}
+      </tbody>
+    </table></div>
+  </section>
+  <section class="panel">
+    <div class="panel-head"><h2>Expenses</h2><span class="muted small">Tagged to this property</span></div>
+    <div class="tbl-wrap"><table class="lux">
+      <thead><tr><th>Date</th><th>Category</th><th class="num">Amount</th><th>Description</th></tr></thead>
+      <tbody>
+      {% for e in expenses[:36] %}
+        <tr><td class="small">{{ e.date|d }}</td><td>{{ e.category.name }}</td><td class="num">{{ e.amount|money }}</td><td class="muted small">{{ e.description or '' }}</td></tr>
+      {% else %}<tr><td colspan="4" class="empty">No expenses tagged to this property.</td></tr>{% endfor %}
+      </tbody>
+    </table></div>
+  </section>
+</div>
+
+{% if past %}
+<section class="panel" style="margin-top:24px">
+  <div class="panel-head"><h2>Past tenants</h2></div>
+  <table class="lux"><thead><tr><th>Tenant</th><th>From</th><th>To</th><th class="num">Rent</th><th class="num">Deposit</th></tr></thead><tbody>
+  {% for x in past %}<tr class="dim"><td>{{ x.tenant.name }}</td><td>{{ x.start_date|d }}</td><td>{{ x.end_date|d }}</td><td class="num">{{ x.monthly_rent|money }}</td>
+    <td class="num">{% if x.deposit %}{% if x.deposit.refunded_on %}Refunded {{ x.deposit.refunded_amount|money }}{% else %}{{ x.deposit.amount|money }} held{% endif %}{% endif %}</td></tr>{% endfor %}
+  </tbody></table>
+</section>
+{% endif %}
+{% endblock %}

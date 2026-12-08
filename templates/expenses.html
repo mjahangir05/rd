@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% from "macros.html" import monthnav, csrf, method_select %}
+{% block title %}Expenses{% endblock %}
+{% block body %}
+<div class="page-head">
+  <div><div class="caps muted">Expenses</div><h1>{{ nav.label }}</h1><div class="sub">Maintenance, bills and general costs. Tagging a property is optional.</div></div>
+  {{ monthnav(nav, 'expenses', {'category': cat, 'property': prop}) }}
+</div>
+
+<details class="drawer" id="add" style="margin-bottom:24px">
+  <summary class="btn-gold btn-big">+ Add expense</summary>
+  <div class="drawer-body">
+    <h3 style="margin-bottom:16px">New expense</h3>
+    <form method="post" action="{{ url_for('add_expense') }}">
+      {{ csrf() }}<input type="hidden" name="next" value="{{ request.full_path }}">
+      <div class="grid-form">
+        <label class="f">Date<input type="date" name="date" value="{{ today.isoformat() }}" required></label>
+        <label class="f">Category<select name="category_id" required>{% for c in categories %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</select></label>
+        <label class="f">Amount ₹<input type="text" inputmode="numeric" name="amount" required></label>
+        <label class="f">Property (optional)
+          <select name="property_id"><option value="">General (no property)</option>
+            {% for x in properties %}<option value="{{ x.id }}" {{ 'selected' if prop == x.id|string }}>{{ x.name }}</option>{% endfor %}</select></label>
+        <label class="f">Paid with{{ method_select(methods) }}</label>
+        <label class="f">Paid by
+          <select name="paid_by_id">{% for u in payers %}<option value="{{ u.id }}" {{ 'selected' if u.id == current_user.id }}>{{ u.name }}</option>{% endfor %}</select></label>
+        <label class="f" style="grid-column:1/-1">Description<input type="text" name="description" placeholder="e.g. Plumbing repair, kitchen"></label>
+      </div>
+      <div class="form-actions"><button class="btn btn-big" type="submit">Save expense</button><span class="muted small">Cash paid by an accountant comes off their cash in hand.</span></div>
+    </form>
+  </div>
+</details>
+
+<form method="get" class="toolbar">
+  <input type="hidden" name="month" value="{{ p }}">
+  <label class="f">Category<select name="category" onchange="this.form.submit()"><option value="">All categories</option>
+    {% for c in all_categories %}<option value="{{ c.id }}" {{ 'selected' if cat == c.id|string }}>{{ c.name }}</option>{% endfor %}</select></label>
+  <label class="f">Property<select name="property" onchange="this.form.submit()"><option value="">All</option>
+    <option value="general" {{ 'selected' if prop == 'general' }}>General (no property)</option>
+    {% for x in properties %}<option value="{{ x.id }}" {{ 'selected' if prop == x.id|string }}>{{ x.name }}</option>{% endfor %}</select></label>
+  <noscript><button class="btn" type="submit">Filter</button></noscript>
+</form>
+
+<section class="panel">
+  <div class="tbl-wrap"><table class="lux">
+    <thead><tr><th>Date</th><th>Property</th><th>Category</th><th>Description</th><th>Paid with / by</th><th class="num">Amount</th><th></th></tr></thead>
+    <tbody>
+    {% for e in rows %}
+      <tr>
+        <td>{{ e.date|d('%-d %b') }}</td>
+        <td>{% if e.property %}<a href="{{ url_for('property_detail', pid=e.property.id) }}">{{ e.property.name }}</a>{% else %}<span class="muted">General</span>{% endif %}</td>
+        <td>{{ e.category.name }}</td>
+        <td class="muted">{{ e.description or '' }}</td>
+        <td class="small">{{ e.method.name if e.method else '' }}{% if e.paid_by %} · {{ e.paid_by.name }}{% endif %}</td>
+        <td class="num fig" style="font-size:20px">{{ e.amount|money }}</td>
+        <td class="num">{% if current_user.is_owner or e.recorded_by_id == current_user.id %}
+          <form class="inline" method="post" action="{{ url_for('remove_expense', eid=e.id) }}" onsubmit="return confirm('Remove this expense? Only do this for a mistake.')">{{ csrf() }}<input type="hidden" name="next" value="{{ request.full_path }}"><button class="btn-link" type="submit">Remove</button></form>{% endif %}</td>
+      </tr>
+    {% else %}<tr><td colspan="7" class="empty">No expenses for this month.</td></tr>{% endfor %}
+    </tbody>
+    {% if rows %}<tfoot><tr><td colspan="5">Total</td><td class="num fig" style="font-size:22px">{{ total|money }}</td><td></td></tr></tfoot>{% endif %}
+  </table></div>
+</section>
+{% endblock %}
+{% block scripts %}<script>if(location.hash==='#add'){document.getElementById('add').open=true}</script>{% endblock %}

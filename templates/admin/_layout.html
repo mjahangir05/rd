@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Admin{% endblock %}
+{% block body %}
+<div class="page-head">
+  <div><div class="caps muted">Admin</div><h1>{% block heading %}{% endblock %}</h1><div class="sub">{% block sub %}{% endblock %}</div></div>
+  {% block action %}{% endblock %}
+</div>
+<nav class="tabs" aria-label="Admin lists">
+  {% for key, label in admin_tabs if current_user.is_owner or key == 'tenants' %}
+    <a href="{{ url_for('admin_tab', tab=key) }}" class="{{ 'on' if tab == key }}">{{ label }}</a>
+  {% endfor %}
+</nav>
+{% block content %}{% endblock %}
+{% endblock %}
+{% block scripts %}
+<script>
+function rdOpen(id){var r=document.getElementById(id);if(r){r.hidden=!r.hidden}}
+(function(){var h=location.hash;if(!h)return;if(h==='#add'){var d=document.getElementById('add');if(d)d.open=true;return}
+var r=document.getElementById(h.slice(1)+'-form');if(r){r.hidden=false;r.scrollIntoView({block:'center'})}})();
+</script>
+{% endblock %}

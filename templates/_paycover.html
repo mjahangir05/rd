@@ -1,0 +1,21 @@
+<script>
+// Mark paid: open the form row, and show what "Months covered" pays for.
+function rdOpen(id){var r=document.getElementById(id);if(!r)return;r.hidden=!r.hidden;if(!r.hidden){var s=r.querySelector('select,input[type=date]');if(s)s.focus()}}
+(function(){
+  var M=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  function add(p,n){var y=+p.slice(0,4),m=+p.slice(5,7)-1+n;y+=Math.floor(m/12);m=((m%12)+12)%12;return y+'-'+String(m+1).padStart(2,'0')}
+  function lbl(p){return M[+p.slice(5,7)-1]+' '+p.slice(0,4)}
+  document.querySelectorAll('form.payform').forEach(function(f){
+    var sel=f.querySelector('select[name=months]'),out=f.querySelector('.cover');
+    function upd(){
+      var n=+sel.value,p=f.dataset.period,end=f.dataset.end,last=p,total=+f.dataset.first,k=1;
+      for(;k<n;k++){var q=add(p,k);if(end&&q>end)break;last=q;total+=+f.dataset.rent}
+      var t=lbl(p)+(last!==p?' to '+lbl(last):'');
+      var amt='₹'+total.toLocaleString('en-IN');
+      out.innerHTML=t+', <span class="amt"><span class="amt-v">'+amt+'</span><span class="amt-m">₹ ••••</span></span>'+(k<n?' (tenancy ends '+lbl(end)+')':'');
+    }
+    sel.addEventListener('change',upd);upd();
+  });
+  if(location.hash){var r=document.querySelector(location.hash+'-form');if(r){r.hidden=false}}
+})();
+</script>

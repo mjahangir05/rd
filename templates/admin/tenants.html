@@ -1,0 +1,74 @@
+{% extends "admin/_layout.html" %}
+{% from "macros.html" import csrf, method_select, pill %}
+{% block heading %}Tenants{% endblock %}
+{% block sub %}{{ 'Current' if show == 'current' else 'Past' }} tenants{% if not current_user.is_owner %} for your properties{% endif %}.{% endblock %}
+{% block content %}
+<details class="drawer" id="add" style="margin-bottom:24px">
+  <summary class="btn-gold btn-big">+ Add tenant</summary>
+  <div class="drawer-body">
+    <h3 style="margin-bottom:16px">New tenant</h3>
+    {% if vacant %}
+    <form method="post" action="{{ url_for('add_tenant') }}">{{ csrf() }}
+      <div class="form-part"><div class="caps">1 · The person</div><div class="grid-form">
+        <label class="f">Name<input type="text" name="name" required></label>
+        <label class="f">Phone<input type="tel" name="phone"></label>
+        <label class="f">Email<input type="email" name="email"></label>
+        <label class="f">ID note<input type="text" name="id_note" placeholder="e.g. Aadhaar seen"></label>
+      </div></div>
+      <div class="form-part"><div class="caps">2 · The tenancy</div><div class="grid-form">
+        <label class="f">Property (vacant only)<select name="property_id" required>
+          {% for p in vacant %}<option value="{{ p.id }}" {{ 'selected' if preselect == p.id|string }}>{{ p.name }}</option>{% endfor %}</select></label>
+        <label class="f">Monthly rent ₹<input type="text" inputmode="numeric" name="monthly_rent" required></label>
+        <label class="f">Due day<select name="due_day">{% for d in range(1, 29) %}<option value="{{ d }}">{{ d|ordinal }}{{ ' (usual)' if d == 1 }}</option>{% endfor %}</select></label>
+        <label class="f">Start date<input type="date" name="start_date" value="{{ today.isoformat() }}" required></label>
+        <label class="f">End date (optional)<input type="date" name="end_date"></label>
+      </div></div>
+      <div class="form-part"><div class="caps">3 · Deposit (optional)</div><div class="grid-form">
+        <label class="f">Amount ₹<input type="text" inputmode="numeric" name="dep_amount" placeholder="Leave blank if none"></label>
+        <label class="f">Received on<input type="date" name="dep_received_on"></label>
+        <label class="f">Paid with{{ method_select(methods, 'dep_method_id') }}</label>
+        <label class="f">Note<input type="text" name="dep_note"></label>
+      </div></div>
+      <div class="form-actions"><button class="btn btn-big" type="submit">Save tenant</button><span class="muted small">Rent is charged from the start month.</span></div>
+    </form>
+    {% else %}<div class="empty">Every property has a tenant. End a tenancy on the property page first.</div>{% endif %}
+  </div>
+</details>
+
+<div class="chips" style="margin-bottom:16px">
+  <a class="chip {{ 'on' if show == 'current' }}" href="{{ url_for('admin_tab', tab='tenants', show='current') }}">Current</a>
+  <a class="chip {{ 'on' if show == 'past' }}" href="{{ url_for('admin_tab', tab='tenants', show='past') }}">Past</a>
+</div>
+
+<section class="panel"><div class="tbl-wrap"><table class="lux">
+  <thead><tr><th>Tenant</th><th>Property</th><th class="num">Rent</th><th>Due</th><th>Since</th><th>Until</th><th class="num">Deposit held</th><th>Status</th><th></th></tr></thead>
+  <tbody>
+  {% for t in tenancies %}
+    <tr id="t{{ t.id }}">
+      <td><strong>{{ t.tenant.name }}</strong><div class="muted small">{{ t.tenant.phone or '' }}</div></td>
+      <td><a href="{{ url_for('property_detail', pid=t.property.id) }}">{{ t.property.name }}</a></td>
+      <td class="num">{{ t.monthly_rent|money }}</td>
+      <td>{{ t.due_day|ordinal }}</td>
+      <td>{{ t.start_date|d('%b %Y') }}</td>
+      <td>{{ t.end_date|d('%-d %b %Y') if t.end_date else '—' }}</td>
+      <td class="num">{{ (t.deposit.held if t.deposit else 0)|money }}</td>
+      <td>{% if show == 'past' %}<span class="pill pill-past">Ended</span>{% else %}{{ pill(statuses.get(t.id)) }}{% endif %}</td>
+      <td class="num"><button class="btn-line btn-sm" type="button" onclick="rdOpen('t{{ t.id }}-form')">Edit</button></td>
+    </tr>
+    <tr class="formrow" id="t{{ t.id }}-form" hidden><td colspan="9">
+      <form method="post" action="{{ url_for('edit_tenancy', tid=t.id) }}">{{ csrf() }}<input type="hidden" name="next" value="{{ request.full_path }}">
+        <div class="grid-form">
+          <label class="f">Name<input type="text" name="name" value="{{ t.tenant.name }}" required></label>
+          <label class="f">Phone<input type="tel" name="phone" value="{{ t.tenant.phone or '' }}"></label>
+          <label class="f">Email<input type="email" name="email" value="{{ t.tenant.email or '' }}"></label>
+          <label class="f">ID note<input type="text" name="id_note" value="{{ t.tenant.id_note or '' }}"></label>
+          <label class="f">Monthly rent ₹ (from next month)<input type="text" inputmode="numeric" name="monthly_rent" value="{{ t.monthly_rent }}"></label>
+          <label class="f">Due day<select name="due_day">{% for d in range(1, 29) %}<option value="{{ d }}" {{ 'selected' if d == t.due_day }}>{{ d|ordinal }}</option>{% endfor %}</select></label>
+          <label class="f">End date (optional)<input type="date" name="end_date" value="{{ t.end_date.isoformat() if t.end_date else '' }}"></label>
+        </div>
+        <div class="form-actions"><button class="btn" type="submit">Save</button><button class="btn-link" type="button" onclick="rdOpen('t{{ t.id }}-form')">Cancel</button></div>
+      </form>
+    </td></tr>
+  {% else %}<tr><td colspan="9" class="empty">No {{ show }} tenants.</td></tr>{% endfor %}
+  </tbody></table></div></section>
+{% endblock %}

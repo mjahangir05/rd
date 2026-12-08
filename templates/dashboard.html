@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+{% from "macros.html" import monthnav, pill, csrf %}
+{% block title %}Dashboard{% endblock %}
+{% block body %}
+<div class="page-head">
+  <div><div class="caps muted">Dashboard</div><h1>Rent for {{ nav.label }}</h1></div>
+  {{ monthnav(nav, 'dashboard') }}
+</div>
+
+<section class="hero">
+  <div>
+    <div class="caps muted">Collected</div>
+    <div class="big fig">{{ m.collected|money }}</div>
+    <div class="muted" style="margin-top:8px">of {{ m.expected|money }} expected · {{ m.paid_count }} of {{ m.charge_count }} tenants paid</div>
+  </div>
+  <div style="display:flex;align-items:center;gap:24px;flex-wrap:wrap">
+    <div class="ring" style="--p:{{ m.rate }}" role="img" aria-label="{{ m.rate }}% collected"><span class="fig">{{ m.rate }}%</span></div>
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <a class="btn-gold btn-big" href="{{ url_for('rent', month=p) }}">Record rent</a>
+      <a class="btn-line" href="{{ url_for('expenses') }}#add">Add expense</a>
+    </div>
+  </div>
+</section>
+
+<div class="kpis">
+  <div class="kpi"><span class="caps muted">Expected rent</span><span class="v fig">{{ m.expected|money }}</span><span class="s">{{ m.charge_count }} tenancies this month</span></div>
+  <div class="kpi"><span class="caps muted">Outstanding</span><span class="v fig">{{ m.outstanding|money }}</span><span class="s">{{ m.charge_count - m.paid_count }} not paid yet</span></div>
+  <a class="kpi" href="{{ url_for('rent', month=p, status='due') }}"><span class="caps muted">Due soon</span><span class="v fig">{{ m.due_soon }}</span><span class="s">not yet past the due day</span></a>
+  <a class="kpi {{ 'alert' if m.overdue_count }}" href="{{ url_for('rent', month=p, status='overdue') }}"><span class="caps muted">Overdue</span><span class="v fig">{{ m.overdue_count }}</span><span class="s">{{ m.overdue_amount|money }} this month</span></a>
+  <div class="kpi {{ 'alert' if m.arrears }}"><span class="caps muted">Total arrears</span><span class="v fig">{{ m.arrears|money }}</span><span class="s">all unpaid past-due rent</span></div>
+  <a class="kpi" href="{{ url_for('expenses', month=p) }}"><span class="caps muted">Expenses</span><span class="v fig">{{ m.expenses|money }}</span><span class="s">spent in {{ nav.label }}</span></a>
+  <div class="kpi"><span class="caps muted">Net income</span><span class="v fig">{{ m.net|money }}</span><span class="s">collected less expenses</span></div>
+  <div class="kpi"><span class="caps muted">Occupancy</span><span class="v fig">{{ m.occupied }} / {{ m.property_count }}</span><span class="s">Deposits held {{ m.deposits_held|money }}{% if m.advance %} · Received in advance {{ m.advance|money }}{% endif %}</span></div>
+</div>
+
+<div class="two">
+  <section class="panel">
+    <div class="panel-head"><h2>Cash in hand</h2><span class="fig" style="font-size:28px">{{ cash|sum(attribute='amount')|money }}</span></div>
+    {% if cash %}
+    <table class="lux"><thead><tr><th>Accountant</th><th>Last handover</th><th class="num">Holding</th></tr></thead><tbody>
+      {% for r in cash %}<tr><td>{{ r.user.name }}</td><td class="muted">{{ r.last_handover|d or 'None yet' }}</td><td class="num fig" style="font-size:20px">{{ r.amount|money }}</td></tr>{% endfor %}
+    </tbody></table>
+    <details class="drawer" style="margin-top:16px">
+      <summary class="btn">Record handover</summary>
+      <div class="drawer-body">
+        <form method="post" action="{{ url_for('handover') }}">
+          {{ csrf() }}<input type="hidden" name="next" value="{{ request.full_path }}">
+          <div class="grid-form">
+            {% if current_user.is_owner %}
+            <label class="f">Accountant<select name="operator_id">{% for r in cash %}<option value="{{ r.user.id }}">{{ r.user.name }}</option>{% endfor %}</select></label>
+            {% endif %}
+            <label class="f">Amount ₹<input type="text" inputmode="numeric" name="amount" required></label>
+            <label class="f">Date<input type="date" name="date" value="{{ today.isoformat() }}"></label>
+            <label class="f">Given to<input type="text" name="to" value="Deposited to owner's account"></label>
+          </div>
+          <div class="form-actions"><button class="btn" type="submit">Save handover</button></div>
+        </form>
+      </div>
+    </details>
+    {% else %}<div class="empty">No accountants yet. Add them in Admin → People.</div>{% endif %}
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><h2>Overdue</h2><span class="muted">{{ m.overdue_list|length }} payment{{ '' if m.overdue_list|length == 1 else 's' }}</span></div>
+    {% if m.overdue_list %}
+    <table class="lux"><tbody>
+      {% for r in m.overdue_list[:8] %}{% set c = r.charge %}
+      <tr>
+        <td><strong>{{ c.tenancy.tenant.name }}</strong><div class="muted small">{{ c.tenancy.property.name }} · {{ period_label(c.period, True) }}</div></td>
+        <td><span class="pill pill-overdue">{{ r.days }} days</span></td>
+        <td class="num fig" style="font-size:20px">{{ c.amount|money }}</td>
+        <td class="num"><a class="btn btn-sm" href="{{ url_for('rent', month=c.period) }}#c{{ c.id }}">Record payment</a></td>
+      </tr>{% endfor %}
+    </tbody></table>
+    {% if m.overdue_list|length > 8 %}<p class="muted small">And {{ m.overdue_list|length - 8 }} more on the Rent screen.</p>{% endif %}
+    {% else %}<div class="empty">Nothing overdue. Well done.</div>{% endif %}
+  </section>
+</div>
+
+<section class="panel" style="margin-top:24px">
+  <div class="panel-head"><h2>Last 12 months</h2><span class="muted small">Expected and collected rent, with expenses</span></div>
+  <div style="position:relative;height:320px"><canvas id="trend" aria-label="12-month chart of expected rent, collected rent and expenses" role="img"></canvas></div>
+</section>
+
+<section class="panel" style="margin-top:24px">
+  <div class="panel-head"><h2>By property</h2><span class="muted small">Totals for the financial year from {{ period_label(m.fy) }}</span></div>
+  <div class="tbl-wrap"><table class="lux">
+    <thead><tr><th>Property</th><th>Tenant</th><th class="num">Rent</th><th>{{ nav.label }}</th><th>Last paid</th><th class="num">Collected (FY)</th><th class="num">Expenses (FY)</th></tr></thead>
+    <tbody>
+    {% for r in m.rows %}
+      <tr>
+        <td><a href="{{ url_for('property_detail', pid=r.property.id) }}"><strong>{{ r.property.name }}</strong></a><div class="muted small">{{ r.property.city or '' }}{% if r.property.operator %} · {{ r.property.operator.name }}{% endif %}</div></td>
+        <td>{{ r.tenancy.tenant.name if r.tenancy else '' }}</td>
+        <td class="num">{{ r.tenancy.monthly_rent|money if r.tenancy else '' }}</td>
+        <td>{% if r.status %}{{ pill(r.status) }}{% elif not r.tenancy %}<span class="pill pill-vacant">Vacant</span>{% endif %}</td>
+        <td class="muted">{{ r.last_paid|d }}</td>
+        <td class="num">{{ r.ytd|money }}</td>
+        <td class="num">{{ r.ytd_exp|money }}</td>
+      </tr>
+    {% else %}<tr><td colspan="7" class="empty">No properties yet. Add one in Admin → Properties.</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}"></script>
+<script>
+(function(){
+  var d = {{ m.chart|tojson }};
+  if (!window.Chart) return;
+  var inr = function(v){return '₹' + Number(v).toLocaleString('en-IN')};
+  var hidden = function(){return document.documentElement.classList.contains('hide-amt')};
+  Chart.defaults.font.family = 'Jost, system-ui, sans-serif';
+  Chart.defaults.color = '#5B616B';
+  var chart = new Chart(document.getElementById('trend'), {
+    data: {labels: d.labels, datasets: [
+      {type:'bar', label:'Expected', data:d.expected, backgroundColor:'#DED7C9', borderRadius:0, order:3},
+      {type:'bar', label:'Collected', data:d.collected, backgroundColor:'#0E5A47', borderRadius:0, order:2},
+      {type:'line', label:'Expenses', data:d.expenses, borderColor:'#D4AF5A', backgroundColor:'#D4AF5A', borderWidth:2, pointRadius:3, tension:.25, order:1}
+    ]},
+    options: {maintainAspectRatio:false, interaction:{mode:'index', intersect:false},
+      plugins:{legend:{position:'bottom', labels:{boxWidth:12, boxHeight:12}},
+        tooltip:{callbacks:{label:function(c){return c.dataset.label + ': ' + (hidden() ? '₹ ••••' : inr(c.parsed.y))}}}},
+      scales:{x:{grid:{display:false}}, y:{grid:{color:'#ECE8E1'}, border:{display:false},
+        ticks:{callback:function(v){return hidden() ? '' : inr(v)}}}}}
+  });
+  document.addEventListener('rd-hide', function(){chart.update()});
+})();
+</script>
+{% endblock %}
