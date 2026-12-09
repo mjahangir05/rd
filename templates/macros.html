@@ -8,7 +8,33 @@
 </div>
 {% endmacro %}
 
-{% macro pill(st) %}{% if st %}<span class="pill pill-{{ st[0] }}">{{ st[1] }}{% if st[0] == 'overdue' and st[2] %} · {{ st[2] }}d{% endif %}</span>{% endif %}{% endmacro %}
+{% macro group_filter(groups, g, keep={}) %}
+<form method="get" class="inline">
+  {% for k, v in keep.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+  <label class="f">Group
+    <select name="group" onchange="this.form.submit()">
+      <option value="">All groups</option>
+      {% for grp in groups %}<option value="{{ grp.id }}" {{ 'selected' if g == grp.id|string }}>{{ grp.name }}</option>{% endfor %}
+      <option value="none" {{ 'selected' if g == 'none' }}>No group</option>
+    </select>
+  </label>
+  <noscript><button class="btn-line btn-sm" type="submit">Go</button></noscript>
+</form>
+{% endmacro %}
+
+{% macro pill(st) %}{% if st %}<span class="pill pill-{{ st[0] }}">{{ st[1] }}{% if st[0] not in ('paid','advance') and st[2] %} · {{ st[2] }}d{% endif %}</span>{% endif %}{% endmacro %}
+
+{% macro statusbar(bar, total, title='') %}
+<div class="barpanel">
+  <div class="panel-head" style="margin-bottom:12px"><span class="caps muted">{{ title or 'Rent status' }}</span><span class="muted small">Paid this month, and every unpaid balance by age</span></div>
+  <div class="sbar" role="img" aria-label="{% for b in bar %}{{ b.label }} {{ b.pct|round|int }}%{{ ', ' if not loop.last }}{% endfor %}">
+    {% for b in bar if b.amount %}<span class="s-{{ b.key }}" style="width:{{ b.pct }}%" title="{{ b.label }}"></span>{% endfor %}
+  </div>
+  <div class="slegend">
+    {% for b in bar %}<span class="k"><span class="sw s-{{ b.key }}"></span>{{ b.label }} <strong>{{ b.amount|money }}</strong>{% if b.count and b.key != 'paid' %}<span class="muted small">({{ b.count }})</span>{% endif %}</span>{% endfor %}
+  </div>
+</div>
+{% endmacro %}
 
 {% macro method_select(methods, name='method_id', selected=None, blank=False) %}
 <select name="{{ name }}">
@@ -17,15 +43,24 @@
 </select>
 {% endmacro %}
 
-{% macro pay_form(c, methods, today, next) %}
-<form method="post" action="{{ url_for('pay', cid=c.id) }}" class="payform" data-period="{{ c.period }}" data-rent="{{ c.tenancy.monthly_rent }}" data-first="{{ c.amount }}" data-end="{{ c.tenancy.end_date.strftime('%Y-%m') if c.tenancy.end_date else '' }}">
+{% macro pay_form(t, methods, today, next) %}
+{% set owed = owed_months(t) %}
+<form method="post" action="{{ url_for('pay', tid=t.id) }}" class="payform"
+      data-owed='{{ owed|tojson }}' data-rent="{{ t.monthly_rent }}"
+      data-next="{{ (t.charges|map(attribute='period')|max) if t.charges else '' }}"
+      data-end="{{ t.end_date.strftime('%Y-%m') if t.end_date else '' }}">
   {{ csrf() }}<input type="hidden" name="next" value="{{ next }}">
+  <div class="muted small" style="margin-bottom:12px">{{ t.tenant.name }} owes
+    {% if owed %}{{ owed|sum(attribute=1)|money }} for {{ owed|length }} month{{ '' if owed|length == 1 else 's' }} ({{ period_label(owed[0][0], True) }}{% if owed|length > 1 %} to {{ period_label(owed[-1][0], True) }}{% endif %}){% else %}nothing right now{% endif %}.
+    Money is applied to the oldest month first.</div>
   <div class="grid-form">
+    <label class="f">Months covered
+      {% set opts = ([1, 2, 3, 6, 12] + [owed|length])|reject('equalto', 0)|unique|sort %}
+      <select name="months">{% for n in opts %}<option value="{{ n }}" {{ 'selected' if n == [owed|length, 1]|max }}>{{ n }}{{ ' month' if n == 1 else ' months' }}{{ ' (all owed)' if n == owed|length and n > 1 }}</option>{% endfor %}</select></label>
+    <label class="f">Amount ₹<input type="text" inputmode="numeric" name="amount" required></label>
     <label class="f">Paid on<input type="date" name="paid_on" value="{{ today.isoformat() }}" required></label>
     <label class="f">Paid with{{ method_select(methods) }}</label>
-    <label class="f">Months covered
-      <select name="months">{% for n in (1,2,3,6,12) %}<option value="{{ n }}">{{ n }}{{ ' month' if n == 1 else ' months' }}</option>{% endfor %}</select>
-    </label>
+    <label class="f">Reference<input type="text" name="reference" placeholder="e.g. UPI ref, receipt no."></label>
     <label class="f">Note<input type="text" name="note" placeholder="Optional"></label>
   </div>
   <div class="form-actions">

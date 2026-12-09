@@ -1,4 +1,4 @@
-"""Database tables for RentDesk (10 tables, see the plan)."""
+"""Database tables for RentDesk."""
 from datetime import date, datetime, timezone
 
 from flask_login import UserMixin
@@ -7,15 +7,21 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 db = SQLAlchemy()
 
+ROLE_LABELS = {"owner": "Owner", "operator": "Accountant", "staff": "Staff"}
+
+
+def _now():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
 
 class User(UserMixin, db.Model):
-    """Owner, operator (accountant) or payer (a "Paid by" person with no login)."""
+    """Owner and Accountant (operator) sign in. Staff don't sign in; they appear in "Paid by"."""
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(120), nullable=False)
     email = db.Column(db.String(200), unique=True)
     phone = db.Column(db.String(40))
     password_hash = db.Column(db.String(300))
-    role = db.Column(db.String(20), nullable=False, default="operator")  # owner / operator / payer
+    role = db.Column(db.String(20), nullable=False, default="operator")  # owner / operator / staff
     active = db.Column(db.Boolean, nullable=False, default=True)
     failed_logins = db.Column(db.Integer, nullable=False, default=0)
     locked_until = db.Column(db.DateTime)
@@ -33,6 +39,10 @@ class User(UserMixin, db.Model):
     @property
     def is_owner(self):
         return self.role == "owner"
+
+    @property
+    def role_label(self):
+        return ROLE_LABELS.get(self.role, self.role)
 
     def set_password(self, password):
         self.password_hash = generate_password_hash(password)
@@ -54,9 +64,18 @@ class PaymentMethod(db.Model):
     active = db.Column(db.Boolean, nullable=False, default=True)
 
 
+class PropertyGroup(db.Model):
+    """A location or any grouping of properties, e.g. "Pune"."""
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(80), nullable=False, unique=True)
+
+    properties = db.relationship("Property", back_populates="group")
+
+
 class Property(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(120), nullable=False)
+    group_id = db.Column(db.Integer, db.ForeignKey("property_group.id"))
     address = db.Column(db.String(300))
     city = db.Column(db.String(80))
     country = db.Column(db.String(80), nullable=False, default="India")
@@ -65,8 +84,10 @@ class Property(db.Model):
     notes = db.Column(db.Text)
     archived = db.Column(db.Boolean, nullable=False, default=False)
 
+    group = db.relationship("PropertyGroup", back_populates="properties")
     operator = db.relationship("User", back_populates="properties")
-    tenancies = db.relationship("Tenancy", back_populates="property", order_by="Tenancy.start_date")
+    tenancies = db.relationship("Tenancy", back_populates="property", order_by="Tenancy.start_date",
+                                cascade="all, delete-orphan")
 
     def active_tenancy(self, today=None):
         """The tenancy that is not over yet (current or starting soon), or None if vacant."""
@@ -103,7 +124,9 @@ class Tenancy(db.Model):
     tenant = db.relationship("Tenant", back_populates="tenancies")
     charges = db.relationship("RentCharge", back_populates="tenancy", order_by="RentCharge.period",
                               cascade="all, delete-orphan")
-    deposit = db.relationship("Deposit", back_populates="tenancy", uselist=False)
+    payments = db.relationship("Payment", back_populates="tenancy", order_by="Payment.date",
+                               cascade="all, delete-orphan")
+    deposit = db.relationship("Deposit", back_populates="tenancy", uselist=False, cascade="all, delete-orphan")
 
     def is_current(self, today=None):
         today = today or date.today()
@@ -111,21 +134,65 @@ class Tenancy(db.Model):
 
 
 class RentCharge(db.Model):
+    """One month's rent for a tenancy. What has been paid comes from its payment allocations."""
     __table_args__ = (db.UniqueConstraint("tenancy_id", "period"),)
     id = db.Column(db.Integer, primary_key=True)
     tenancy_id = db.Column(db.Integer, db.ForeignKey("tenancy.id"), nullable=False)
     period = db.Column(db.String(7), nullable=False)  # YYYY-MM
     amount = db.Column(db.Integer, nullable=False)
     due_date = db.Column(db.Date, nullable=False)
-    paid_on = db.Column(db.Date)
-    method_id = db.Column(db.Integer, db.ForeignKey("payment_method.id"))
-    recorded_by_id = db.Column(db.Integer, db.ForeignKey("user.id"))
-    advance = db.Column(db.Boolean, nullable=False, default=False)  # paid ahead as part of a multi-month payment
-    note = db.Column(db.String(300))
 
     tenancy = db.relationship("Tenancy", back_populates="charges")
+    allocations = db.relationship("PaymentAllocation", back_populates="charge", cascade="all, delete-orphan")
+
+    @property
+    def paid(self):
+        return sum(a.amount for a in self.allocations)
+
+    @property
+    def balance(self):
+        return max(self.amount - self.paid, 0)
+
+    @property
+    def is_paid(self):
+        return self.paid >= self.amount
+
+    @property
+    def last_payment(self):
+        pays = [a.payment for a in self.allocations]
+        return max(pays, key=lambda p: (p.date, p.id)) if pays else None
+
+
+class Payment(db.Model):
+    """Money received from a tenant. It is applied to the oldest unpaid months first."""
+    id = db.Column(db.Integer, primary_key=True)
+    tenancy_id = db.Column(db.Integer, db.ForeignKey("tenancy.id"), nullable=False)
+    date = db.Column(db.Date, nullable=False)
+    amount = db.Column(db.Integer, nullable=False)
+    method_id = db.Column(db.Integer, db.ForeignKey("payment_method.id"))
+    recorded_by_id = db.Column(db.Integer, db.ForeignKey("user.id"))
+    reference = db.Column(db.String(120))
+    note = db.Column(db.String(300))
+    created_at = db.Column(db.DateTime, default=_now)
+
+    tenancy = db.relationship("Tenancy", back_populates="payments")
     method = db.relationship("PaymentMethod")
     recorded_by = db.relationship("User")
+    allocations = db.relationship("PaymentAllocation", back_populates="payment", cascade="all, delete-orphan")
+
+    @property
+    def unallocated(self):
+        return self.amount - sum(a.amount for a in self.allocations)
+
+
+class PaymentAllocation(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    payment_id = db.Column(db.Integer, db.ForeignKey("payment.id"), nullable=False)
+    charge_id = db.Column(db.Integer, db.ForeignKey("rent_charge.id"), nullable=False)
+    amount = db.Column(db.Integer, nullable=False)
+
+    payment = db.relationship("Payment", back_populates="allocations")
+    charge = db.relationship("RentCharge", back_populates="allocations")
 
 
 class Expense(db.Model):
@@ -134,13 +201,14 @@ class Expense(db.Model):
     category_id = db.Column(db.Integer, db.ForeignKey("category.id"), nullable=False)
     amount = db.Column(db.Integer, nullable=False)
     description = db.Column(db.String(300))
-    property_id = db.Column(db.Integer, db.ForeignKey("property.id"))  # optional; blank = General
+    group_id = db.Column(db.Integer, db.ForeignKey("property_group.id"))  # optional; blank = General
+    paid_to = db.Column(db.String(160))
     method_id = db.Column(db.Integer, db.ForeignKey("payment_method.id"))
     paid_by_id = db.Column(db.Integer, db.ForeignKey("user.id"))
     recorded_by_id = db.Column(db.Integer, db.ForeignKey("user.id"))
 
     category = db.relationship("Category")
-    property = db.relationship("Property")
+    group = db.relationship("PropertyGroup")
     method = db.relationship("PaymentMethod")
     paid_by = db.relationship("User", foreign_keys=[paid_by_id])
     recorded_by = db.relationship("User", foreign_keys=[recorded_by_id])
@@ -171,12 +239,14 @@ class Deposit(db.Model):
 
 
 class CashHandover(db.Model):
+    """Cash an accountant hands to the owner or deposits. Lowers their cash in hand."""
     id = db.Column(db.Integer, primary_key=True)
     operator_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
     date = db.Column(db.Date, nullable=False)
     amount = db.Column(db.Integer, nullable=False)
     to = db.Column(db.String(200))
+    reference = db.Column(db.String(120))
     note = db.Column(db.String(300))
-    recorded_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    recorded_at = db.Column(db.DateTime, default=_now)
 
     operator = db.relationship("User")

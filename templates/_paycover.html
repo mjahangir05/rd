@@ -1,20 +1,27 @@
 <script>
-// Mark paid: open the form row, and show what "Months covered" pays for.
-function rdOpen(id){var r=document.getElementById(id);if(!r)return;r.hidden=!r.hidden;if(!r.hidden){var s=r.querySelector('select,input[type=date]');if(s)s.focus()}}
+// Record rent: open the form row; "Months covered" fills in the amount; show what the amount covers.
+function rdOpen(id){var r=document.getElementById(id);if(!r)return;r.hidden=!r.hidden;if(!r.hidden){var s=r.querySelector('input[name=amount]');if(s)s.focus()}}
 (function(){
   var M=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   function add(p,n){var y=+p.slice(0,4),m=+p.slice(5,7)-1+n;y+=Math.floor(m/12);m=((m%12)+12)%12;return y+'-'+String(m+1).padStart(2,'0')}
   function lbl(p){return M[+p.slice(5,7)-1]+' '+p.slice(0,4)}
+  function inr(n){return '₹'+Math.round(n).toLocaleString('en-IN')}
+  function amt(n){return '<span class="amt"><span class="amt-v">'+inr(n)+'</span><span class="amt-m">₹ ••••</span></span>'}
   document.querySelectorAll('form.payform').forEach(function(f){
-    var sel=f.querySelector('select[name=months]'),out=f.querySelector('.cover');
-    function upd(){
-      var n=+sel.value,p=f.dataset.period,end=f.dataset.end,last=p,total=+f.dataset.first,k=1;
-      for(;k<n;k++){var q=add(p,k);if(end&&q>end)break;last=q;total+=+f.dataset.rent}
-      var t=lbl(p)+(last!==p?' to '+lbl(last):'');
-      var amt='₹'+total.toLocaleString('en-IN');
-      out.innerHTML=t+', <span class="amt"><span class="amt-v">'+amt+'</span><span class="amt-m">₹ ••••</span></span>'+(k<n?' (tenancy ends '+lbl(end)+')':'');
-    }
-    sel.addEventListener('change',upd);upd();
+    var owed=JSON.parse(f.dataset.owed||'[]'),rent=+f.dataset.rent,end=f.dataset.end,next=f.dataset.next;
+    var sel=f.querySelector('select[name=months]'),box=f.querySelector('input[name=amount]'),out=f.querySelector('.cover');
+    // the months money would go to, oldest first: owed months, then future months
+    function slots(limit){var s=owed.map(function(o){return [o[0],o[1]]});var p=next?add(next,1):null;
+      while(s.length<limit&&p&&(!end||p<=end)){s.push([p,rent]);p=add(p,1)}return s}
+    function fill(){var n=+sel.value,s=slots(n).slice(0,n),t=0;s.forEach(function(x){t+=x[1]});box.value=t?t:'';cover()}
+    function cover(){var a=+(box.value||'').replace(/[^0-9.]/g,'');if(!a){out.innerHTML='';return}
+      var s=slots(36),left=a,first=null,last=null,part=null;
+      for(var i=0;i<s.length&&left>0;i++){var take=Math.min(left,s[i][1]);if(!first)first=s[i][0];last=s[i][0];if(take<s[i][1])part=[s[i][0],s[i][1]-take];left-=take}
+      var txt=first?('Pays '+lbl(first)+(last!==first?' to '+lbl(last):'')):'';
+      if(part)txt+=' · '+lbl(part[0])+' part paid, '+amt(part[1])+' left';
+      if(left>0)txt+=' · '+amt(left)+' extra kept as credit';
+      out.innerHTML=txt}
+    sel.addEventListener('change',fill);box.addEventListener('input',cover);fill();
   });
   if(location.hash){var r=document.querySelector(location.hash+'-form');if(r){r.hidden=false}}
 })();

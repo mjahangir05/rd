@@ -21,8 +21,9 @@
       {% if tab == 'methods' %}<td>{{ 'Yes' if o.counts_as_cash else 'No' }}</td>{% endif %}
       <td>{% if o.active %}<span class="pill pill-paid">Active</span>{% else %}<span class="pill pill-off">Deactivated</span>{% endif %}</td>
       <td class="num"><div class="row-actions">
-        <button class="btn-line btn-sm" type="button" onclick="rdOpen('o{{ o.id }}-form')">{{ 'Edit' if tab == 'methods' else 'Rename' }}</button>
+        <button class="btn-line btn-sm" type="button" onclick="rdOpen('o{{ o.id }}-form')">Edit</button>
         <form class="inline" method="post" action="{{ url_for('toggle_simple', tab=tab, oid=o.id) }}">{{ csrf() }}<button class="btn-link" type="submit">{{ 'Reactivate' if not o.active else 'Deactivate' }}</button></form>
+        <form class="inline" method="post" action="{{ url_for('delete_simple', tab=tab, oid=o.id) }}" onsubmit="return confirm('Delete {{ o.name }}?')">{{ csrf() }}<button class="btn-link danger" type="submit">Delete</button></form>
       </div></td>
     </tr>
     <tr class="formrow" id="o{{ o.id }}-form" hidden><td colspan="4">

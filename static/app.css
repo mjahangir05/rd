@@ -7,7 +7,7 @@
 }
 *{box-sizing:border-box}
 html,body{margin:0}
-body{background:var(--ivory);color:var(--ink);font-family:var(--sans);font-size:17px;line-height:1.45}
+body{min-height:100vh;display:flex;flex-direction:column;background:var(--ivory);color:var(--ink);font-family:var(--sans);font-size:17px;line-height:1.45}
 a{color:var(--green-2)} a:hover{color:var(--green-3)}
 h1,h2,h3{font-family:var(--serif);font-weight:500;margin:0;letter-spacing:-0.01em}
 h1{font-size:40px} h2{font-size:26px} h3{font-size:20px}
@@ -31,12 +31,12 @@ h1{font-size:40px} h2{font-size:26px} h3{font-size:20px}
 .top .btn-line{color:#fff;border-color:rgba(255,255,255,.35)}
 .top .btn-line:hover{background:rgba(255,255,255,.08);color:#fff}
 
-main{max-width:1360px;margin:0 auto;padding:32px clamp(16px,3vw,40px) 64px}
+main{flex:1 0 auto;width:100%;max-width:1360px;margin:0 auto;padding:32px clamp(16px,3vw,40px) 64px}
 .page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:24px}
 .page-head .sub{color:var(--muted);margin-top:6px}
 
 /* buttons and inputs */
-.btn,.btn-gold,.btn-line,.btn-link{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:12px 22px;border-radius:0;font-family:var(--sans);font-size:14px;font-weight:500;text-transform:uppercase;letter-spacing:.12em;text-decoration:none;cursor:pointer;border:1px solid transparent;transition:background-color .15s ease}
+.btn,.btn-gold,.btn-line,.btn-link,.btn-danger{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:12px 22px;border-radius:0;font-family:var(--sans);font-size:14px;font-weight:500;text-transform:uppercase;letter-spacing:.12em;text-decoration:none;cursor:pointer;border:1px solid transparent;transition:background-color .15s ease}
 .btn{background:var(--green-2);color:#fff} .btn:hover{background:var(--green-3);color:#fff}
 .btn-gold{background:var(--gold);color:var(--green)} .btn-gold:hover{background:var(--gold-2);color:var(--green)}
 .btn-line{background:transparent;color:var(--green-2);border-color:var(--line)} .btn-line:hover{background:#fff;border-color:var(--green-2)}
@@ -143,3 +143,46 @@ html.hide-amt .amt-m{display:inline;letter-spacing:.1em}
   main{padding-top:20px}
   table.lux td,table.lux th{padding:12px 8px}
 }
+
+/* icon button (hide amounts) */
+.icon-btn{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border:1px solid rgba(255,255,255,.35);background:transparent;color:#fff;cursor:pointer;padding:0}
+.icon-btn:hover{background:rgba(255,255,255,.08)}
+.icon-btn svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.icon-btn .eye-off{display:none}
+html.hide-amt .icon-btn .eye-on{display:none}
+html.hide-amt .icon-btn .eye-off{display:block}
+html.hide-amt .icon-btn{background:var(--gold);color:var(--green);border-color:var(--gold)}
+
+/* footer */
+.foot{border-top:1px solid var(--line);background:#fff}
+.foot-in{max-width:1360px;margin:0 auto;padding:20px clamp(16px,3vw,40px);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;color:var(--muted);font-size:14px}
+.foot-brand{display:inline-flex;align-items:center;gap:8px;font-family:var(--serif);letter-spacing:.2em;color:var(--green)}
+.mark-sm{width:24px;height:24px;font-size:15px}
+
+/* status colours: paid, due soon, outstanding, overdue, laggard */
+:root{--s-paid:#0E5A47;--s-due:#D4AF5A;--s-outstanding:#E08A1E;--s-overdue:#B4321F;--s-laggard:#5E0F14}
+.pill-due{background:#FBF3DD;color:#7A5A00}
+.pill-outstanding{background:#FDEBD5;color:#8A4B00}
+.pill-overdue{background:var(--red-bg);color:var(--red)}
+.pill-laggard{background:#5E0F14;color:#fff}
+.kpi.b-due{border-left:3px solid var(--s-due)} .kpi.b-outstanding{border-left:3px solid var(--s-outstanding)}
+.kpi.b-overdue{border-left:3px solid var(--s-overdue)} .kpi.b-laggard{border-left:3px solid var(--s-laggard)}
+
+/* status bar */
+.sbar{display:flex;height:18px;width:100%;background:var(--line-2);overflow:hidden}
+.sbar > span{display:block;height:100%}
+.sbar .s-paid{background:var(--s-paid)} .sbar .s-due{background:var(--s-due)} .sbar .s-outstanding{background:var(--s-outstanding)}
+.sbar .s-overdue{background:var(--s-overdue)} .sbar .s-laggard{background:var(--s-laggard)}
+.slegend{display:flex;flex-wrap:wrap;gap:8px 24px;margin-top:12px;font-size:15px}
+.slegend .k{display:inline-flex;align-items:center;gap:8px}
+.slegend .sw{width:12px;height:12px;display:inline-block}
+.sw.s-paid{background:var(--s-paid)} .sw.s-due{background:var(--s-due)} .sw.s-outstanding{background:var(--s-outstanding)}
+.sw.s-overdue{background:var(--s-overdue)} .sw.s-laggard{background:var(--s-laggard)}
+.barpanel{background:#fff;border:1px solid var(--line);padding:20px 24px;margin-top:16px}
+.danger{color:var(--red) !important}
+.btn-danger{background:transparent;color:var(--red);border:1px solid #E7B8B2}
+.btn-danger:hover{background:var(--red-bg)}
+.head-tools{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap}
+.head-tools select{min-width:170px}
+.two-wide{grid-template-columns:minmax(0,5fr) minmax(0,7fr)}
+@media (max-width:980px){.two-wide{grid-template-columns:1fr}}

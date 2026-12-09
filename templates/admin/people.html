@@ -1,7 +1,14 @@
 {% extends "admin/_layout.html" %}
 {% from "macros.html" import csrf %}
 {% block heading %}People{% endblock %}
-{% block sub %}Accountants sign in and collect rent. Other people (a caretaker, a plumber) appear in "Paid by" and don't sign in.{% endblock %}
+{% block sub %}Owners and accountants sign in. Staff (caretaker, plumber…) don't sign in; they appear under "Paid by" on expenses.{% endblock %}
+{% macro rolefield(sel) %}
+<label class="f">Type<select name="role">
+  <option value="owner" {{ 'selected' if sel == 'owner' }}>Owner (signs in, sees everything)</option>
+  <option value="operator" {{ 'selected' if sel == 'operator' }}>Accountant (signs in, own properties)</option>
+  <option value="staff" {{ 'selected' if sel == 'staff' }}>Staff (no sign-in)</option>
+</select></label>
+{% endmacro %}
 {% block content %}
 <details class="drawer" id="add" style="margin-bottom:24px">
   <summary class="btn-gold btn-big">+ Add person</summary>
@@ -10,42 +17,43 @@
     <form method="post" action="{{ url_for('add_person') }}">{{ csrf() }}
       <div class="grid-form">
         <label class="f">Name<input type="text" name="name" required></label>
-        <label class="f">Type<select name="role"><option value="operator">Accountant (signs in)</option><option value="payer">Paid by only (no sign-in)</option></select></label>
-        <label class="f">Email<input type="email" name="email"></label>
+        {{ rolefield('operator') }}
+        <label class="f">Email (for sign-in)<input type="email" name="email"></label>
         <label class="f">Phone<input type="tel" name="phone"></label>
-        <label class="f">Password (accountants)<input type="password" name="password" minlength="8" autocomplete="new-password"></label>
+        <label class="f">Password (8+ characters)<input type="password" name="password" minlength="8" autocomplete="new-password"></label>
       </div>
-      <div class="form-actions"><button class="btn btn-big" type="submit">Save person</button><span class="muted small">Assign properties to an accountant in the Properties tab.</span></div>
+      <div class="form-actions"><button class="btn btn-big" type="submit">Save person</button><span class="muted small">Staff need no email or password. Assign properties to accountants in Properties &amp; tenants.</span></div>
     </form>
   </div>
 </details>
 <section class="panel"><div class="tbl-wrap"><table class="lux">
-  <thead><tr><th>Name</th><th>Type</th><th>Email / phone</th><th>Properties</th><th>Status</th><th></th></tr></thead>
+  <thead><tr><th>Name</th><th>Type</th><th>Email / phone</th><th>Properties</th><th>Sign-in</th><th></th></tr></thead>
   <tbody>
   {% for u in people %}
     <tr id="u{{ u.id }}" class="{{ 'dim' if not u.active }}">
-      <td><strong>{{ u.name }}</strong></td>
-      <td>{{ {'owner':'Owner','operator':'Accountant','payer':'Paid by only'}[u.role] }}</td>
+      <td><strong>{{ u.name }}</strong>{% if u.id == current_user.id %} <span class="muted small">(you)</span>{% endif %}</td>
+      <td>{{ u.role_label }}</td>
       <td class="small">{{ u.email or '' }}<div class="muted">{{ u.phone or '' }}</div></td>
-      <td class="small">{{ u.properties|rejectattr('archived')|map(attribute='name')|join(', ') if u.role != 'owner' else 'All' }}</td>
-      <td>{% if u.active %}<span class="pill pill-paid">Active</span>{% else %}<span class="pill pill-off">Deactivated</span>{% endif %}</td>
+      <td class="small">{% if u.role == 'owner' %}All{% elif u.role == 'operator' %}{{ u.properties|rejectattr('archived')|map(attribute='name')|join(', ') or '—' }}{% endif %}</td>
+      <td>{% if not u.active %}<span class="pill pill-off">Deactivated</span>{% elif u.can_log_in %}<span class="pill pill-paid">Can sign in</span>{% else %}<span class="pill pill-off">No sign-in</span>{% endif %}</td>
       <td class="num"><div class="row-actions">
         <button class="btn-line btn-sm" type="button" onclick="rdOpen('u{{ u.id }}-form')">Edit</button>
-        {% if u.id != current_user.id %}<form class="inline" method="post" action="{{ url_for('toggle_person', uid=u.id) }}">{{ csrf() }}<button class="btn-link" type="submit">{{ 'Reactivate' if not u.active else 'Deactivate' }}</button></form>{% endif %}
+        {% if u.id != current_user.id %}
+        <form class="inline" method="post" action="{{ url_for('toggle_person', uid=u.id) }}">{{ csrf() }}<button class="btn-link" type="submit">{{ 'Reactivate' if not u.active else 'Deactivate' }}</button></form>
+        <form class="inline" method="post" action="{{ url_for('delete_person', uid=u.id) }}" onsubmit="return confirm('Delete {{ u.name }}?')">{{ csrf() }}<button class="btn-link danger" type="submit">Delete</button></form>
+        {% endif %}
       </div></td>
     </tr>
     <tr class="formrow" id="u{{ u.id }}-form" hidden><td colspan="6">
       <form method="post" action="{{ url_for('edit_person', uid=u.id) }}">{{ csrf() }}
         <div class="grid-form">
           <label class="f">Name<input type="text" name="name" value="{{ u.name }}" required></label>
-          <label class="f">Email<input type="email" name="email" value="{{ u.email or '' }}"></label>
+          {% if u.id != current_user.id %}{{ rolefield(u.role) }}{% else %}<input type="hidden" name="role" value="{{ u.role }}">{% endif %}
+          <label class="f">Email (for sign-in)<input type="email" name="email" value="{{ u.email or '' }}"></label>
           <label class="f">Phone<input type="tel" name="phone" value="{{ u.phone or '' }}"></label>
+          <label class="f">{{ 'New password (leave blank to keep)' if u.password_hash else 'Password (needed to sign in)' }}<input type="password" name="password" minlength="8" autocomplete="new-password"></label>
         </div>
-        <div class="form-actions"><button class="btn" type="submit">Save</button></div>
-      </form>
-      <form method="post" action="{{ url_for('reset_password', uid=u.id) }}" style="margin-top:16px;border-top:1px solid var(--line-2);padding-top:16px">{{ csrf() }}
-        <div class="grid-form"><label class="f">{{ 'Reset password' if u.password_hash else 'Set a password (lets them sign in)' }}<input type="password" name="password" minlength="8" autocomplete="new-password"></label></div>
-        <div class="form-actions"><button class="btn-line" type="submit">{{ 'Reset password' if u.password_hash else 'Set password' }}</button></div>
+        <div class="form-actions"><button class="btn" type="submit">Save</button><button class="btn-link" type="button" onclick="rdOpen('u{{ u.id }}-form')">Cancel</button><span class="muted small">Share new passwords privately.</span></div>
       </form>
     </td></tr>
   {% endfor %}

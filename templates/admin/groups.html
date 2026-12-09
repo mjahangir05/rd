@@ -1,0 +1,33 @@
+{% extends "admin/_layout.html" %}
+{% from "macros.html" import csrf %}
+{% block heading %}Groups{% endblock %}
+{% block sub %}Group properties by location (e.g. Pune, Kochi) to filter the dashboard, rent and expenses.{% endblock %}
+{% block content %}
+<details class="drawer" id="add" style="margin-bottom:24px">
+  <summary class="btn-gold btn-big">+ Add group</summary>
+  <div class="drawer-body">
+    <form method="post" action="{{ url_for('save_group') }}">{{ csrf() }}
+      <div class="grid-form"><label class="f">Name<input type="text" name="name" required placeholder="e.g. Pune"></label></div>
+      <div class="form-actions"><button class="btn btn-big" type="submit">Save</button></div>
+    </form>
+  </div>
+</details>
+<section class="panel"><table class="lux">
+  <thead><tr><th>Group</th><th class="num">Properties</th><th class="num">Expenses</th><th></th></tr></thead>
+  <tbody>
+  {% for o in groups %}
+    <tr><td><strong>{{ o.name }}</strong><div class="muted small">{{ o.properties|map(attribute='name')|join(', ') }}</div></td>
+      <td class="num">{{ counts[o.id][0] }}</td><td class="num">{{ counts[o.id][1] }}</td>
+      <td class="num"><div class="row-actions">
+        <button class="btn-line btn-sm" type="button" onclick="rdOpen('o{{ o.id }}-form')">Edit</button>
+        <form class="inline" method="post" action="{{ url_for('delete_group', oid=o.id) }}" onsubmit="return confirm('Delete the group {{ o.name }}? Its properties and expenses stay, with no group.')">{{ csrf() }}<button class="btn-link danger" type="submit">Delete</button></form>
+      </div></td></tr>
+    <tr class="formrow" id="o{{ o.id }}-form" hidden><td colspan="4">
+      <form method="post" action="{{ url_for('save_group', oid=o.id) }}">{{ csrf() }}
+        <div class="grid-form"><label class="f">Name<input type="text" name="name" value="{{ o.name }}" required></label></div>
+        <div class="form-actions"><button class="btn" type="submit">Save</button></div>
+      </form>
+    </td></tr>
+  {% else %}<tr><td colspan="4" class="empty">No groups yet.</td></tr>{% endfor %}
+  </tbody></table></section>
+{% endblock %}

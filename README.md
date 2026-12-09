@@ -3,13 +3,26 @@
 Rent collection, expenses and cash in hand for a small set of rental properties.
 The owner and accountants sign in. Each accountant sees only the properties assigned to them.
 
-- **Dashboard**: shows collected against expected rent, what is outstanding, due soon, overdue and in arrears. It also shows expenses, net income, occupancy, deposits held, cash in hand per accountant, the overdue list, a 12-month chart and a table by property.
-- **Rent**: one row per tenancy for each month, with a big **Mark paid** button. **Months covered** records advance rent.
-- **Expenses**: a standalone log. Tagging a property is optional; untagged expenses count as "General".
-- **Admin**: properties, tenants (with an optional end date and an optional deposit), people, expense categories and payment methods.
-- **Hide amounts**: the button in the header masks every ₹ figure on screen. Each device remembers its own setting.
+- **Dashboard**: shows collected against expected rent and a colour bar of paid, due soon, outstanding, overdue and laggard amounts. It also shows net income (rent collected less expenses), "Received by you" (bank/UPI rent plus cash handed over), cash in hand per accountant, a laggards list, a 12-month chart and a table by property. You can filter it by property group.
+- **Rent**: enter the **amount** received. **Months covered** fills the amount in for you. Money goes to the oldest unpaid month first; a month that isn't fully covered shows as *part paid*, and any extra pays future months in advance.
+- **Expenses**: tag each expense with a property group (or leave it as General), and record who was paid.
+- **Admin**: Properties & tenants (a property and its tenant are added in one form), Groups, People (Owner, Accountant, Staff), Expense categories and Payment methods. Everything can be edited or deleted. Records that other records depend on can be deactivated instead.
+- **Hide amounts**: the eye icon in the header masks every ₹ figure on screen. Each device remembers its own setting.
 
-Rent is due on the 1st of each month unless another day is set for a tenancy. Each month's rent entries are created when a page loads, so no scheduled job is needed.
+**Rent status** counts days from the due date, which is the 1st unless another day is set:
+
+| Status | Days after the due date |
+|---|---|
+| Due soon | 0–14 (up to the 15th) |
+| Outstanding | 15–29 (up to the 30th) |
+| Overdue | 30–89 |
+| Laggard | 90 or more |
+
+Each month's rent entries are created when a page loads, so no scheduled job is needed.
+
+## Updating from an earlier version
+
+This version stores payments differently from the first one. On Windows, delete the `instance` folder, then run `.venv\Scripts\python seed.py --demo` again. On a Mac, run `rm -rf instance` and `.venv/bin/python seed.py --demo`. If you start the app with an old database, it stops and tells you to do this.
 
 ## Run it on your computer
 

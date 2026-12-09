@@ -1,47 +1,87 @@
 {% extends "admin/_layout.html" %}
-{% from "macros.html" import csrf %}
-{% block heading %}Properties{% endblock %}
-{% block sub %}{{ properties|rejectattr('archived')|list|length }} active. A new property is vacant until you add a tenant.{% endblock %}
+{% from "macros.html" import csrf, pill, group_filter %}
+{% block heading %}Properties &amp; tenants{% endblock %}
+{% block sub %}Add a property and its tenant in one go. A property without a tenant is vacant.{% endblock %}
+{% block action %}{{ group_filter(groups, g) }}{% endblock %}
 {% macro propfields(p=None) %}
 <div class="grid-form">
-  <label class="f">Name<input type="text" name="name" value="{{ p.name if p else '' }}" required placeholder="e.g. Flat 2B, Pune"></label>
+  <label class="f">Property name<input type="text" name="name" value="{{ p.name if p else '' }}" required placeholder="e.g. Flat 2B, Kalyani Nagar"></label>
+  <label class="f">Group / location
+    <select name="group_id"><option value="">No group</option>
+      {% for grp in groups %}<option value="{{ grp.id }}" {{ 'selected' if p and p.group_id == grp.id }}>{{ grp.name }}</option>{% endfor %}</select></label>
   <label class="f">Address<input type="text" name="address" value="{{ p.address or '' if p else '' }}"></label>
   <label class="f">City<input type="text" name="city" value="{{ p.city or '' if p else '' }}"></label>
-  <label class="f">Country<input type="text" name="country" value="{{ p.country if p else 'India' }}"></label>
   <label class="f">Accountant who collects
     <select name="operator_id"><option value="">None</option>
       {% for o in operators %}<option value="{{ o.id }}" {{ 'selected' if p and p.operator_id == o.id }}>{{ o.name }}</option>{% endfor %}</select></label>
   <label class="f">Notes<input type="text" name="notes" value="{{ p.notes or '' if p else '' }}"></label>
+  <input type="hidden" name="country" value="{{ p.country if p else 'India' }}">
 </div>
 {% endmacro %}
 {% block content %}
+{% if current_user.is_owner %}
 <details class="drawer" id="add" style="margin-bottom:24px">
   <summary class="btn-gold btn-big">+ Add property</summary>
   <div class="drawer-body">
     <h3 style="margin-bottom:16px">New property</h3>
-    <form method="post" action="{{ url_for('add_property') }}">{{ csrf() }}{{ propfields() }}
-      <div class="form-actions"><button class="btn btn-big" type="submit">Save property</button></div></form>
+    <form method="post" action="{{ url_for('add_property') }}">{{ csrf() }}
+      <div class="form-part"><div class="caps">1 · The property</div>{{ propfields() }}</div>
+      <div class="form-part"><div class="caps">2 · The tenant (optional, leave the name blank if vacant)</div>
+        {% with t=None, required=False %}{% include "admin/_tenantfields.html" %}{% endwith %}</div>
+      <div class="form-actions"><button class="btn btn-big" type="submit">Save property</button><span class="muted small">Rent is charged from the tenant's start month.</span></div>
+    </form>
   </div>
 </details>
+{% endif %}
 <section class="panel"><div class="tbl-wrap"><table class="lux">
-  <thead><tr><th>Property</th><th>City</th><th>Accountant</th><th>Status</th><th>Tenant</th><th class="num"></th></tr></thead>
+  <thead><tr><th>Property</th><th>Group</th><th>Accountant</th><th>Tenant</th><th class="num">Rent</th><th>Until</th><th class="num">Deposit</th><th>Status</th><th class="num"></th></tr></thead>
   <tbody>
-  {% for p in properties %}{% set t = p.active_tenancy(today) %}
+  {% for p in properties %}{% set t = p.active_tenancy(today) %}{% set st = statuses.get(p.id) %}
     <tr id="p{{ p.id }}" class="{{ 'dim' if p.archived }}">
       <td><a href="{{ url_for('property_detail', pid=p.id) }}"><strong>{{ p.name }}</strong></a><div class="muted small">{{ p.address or '' }}</div></td>
-      <td>{{ p.city or '' }}</td>
-      <td>{{ p.operator.name if p.operator else '' }}</td>
-      <td>{% if p.archived %}<span class="pill pill-off">Archived</span>{% elif t %}<span class="pill pill-paid">Let</span>{% else %}<span class="pill pill-vacant">Vacant</span>{% endif %}</td>
-      <td>{% if t %}{{ t.tenant.name }}{% elif not p.archived %}<a href="{{ url_for('admin_tab', tab='tenants', property=p.id) }}#add">Add tenant</a>{% endif %}</td>
+      <td>{{ p.group.name if p.group else '—' }}</td>
+      <td>{{ p.operator.name if p.operator else '—' }}</td>
+      <td>{% if t %}{{ t.tenant.name }}<div class="muted small" style="white-space:nowrap">{{ t.tenant.phone or '' }}</div>{% endif %}</td>
+      <td class="num">{{ t.monthly_rent|money if t else '' }}</td>
+      <td class="small">{{ t.end_date|d if t and t.end_date else ('—' if t else '') }}</td>
+      <td class="num">{{ (t.deposit.held if t.deposit else 0)|money if t else '' }}</td>
+      <td>{% if p.archived %}<span class="pill pill-off">Archived</span>{% elif not t %}<span class="pill pill-vacant">Vacant</span>{% elif st %}{{ pill(st[0]) }}{% endif %}</td>
       <td class="num"><div class="row-actions">
         <button class="btn-line btn-sm" type="button" onclick="rdOpen('p{{ p.id }}-form')">Edit</button>
-        {% if p.archived or not t %}<form class="inline" method="post" action="{{ url_for('archive_property', pid=p.id) }}">{{ csrf() }}<button class="btn-link" type="submit">{{ 'Restore' if p.archived else 'Archive' }}</button></form>{% endif %}
+        {% if not t and not p.archived %}<button class="btn btn-sm" type="button" onclick="rdOpen('p{{ p.id }}-tenant-form')">Add tenant</button>{% endif %}
+        {% if t %}<a class="btn-link" href="{{ url_for('property_detail', pid=p.id) }}">End tenancy</a>{% endif %}
+        {% if current_user.is_owner %}
+          {% if not t %}<form class="inline" method="post" action="{{ url_for('archive_property', pid=p.id) }}">{{ csrf() }}<button class="btn-link" type="submit">{{ 'Restore' if p.archived else 'Archive' }}</button></form>{% endif %}
+          <form class="inline" method="post" action="{{ url_for('delete_property', pid=p.id) }}" onsubmit="return confirm('Delete {{ p.name }}? This also deletes its tenancies, rent history, payments and deposits. It cannot be undone.')">{{ csrf() }}<button class="btn-link danger" type="submit">Delete</button></form>
+        {% endif %}
       </div></td>
     </tr>
-    <tr class="formrow" id="p{{ p.id }}-form" hidden><td colspan="6">
-      <form method="post" action="{{ url_for('edit_property', pid=p.id) }}">{{ csrf() }}{{ propfields(p) }}
-        <div class="form-actions"><button class="btn" type="submit">Save</button><button class="btn-link" type="button" onclick="rdOpen('p{{ p.id }}-form')">Cancel</button></div></form>
+    <tr class="formrow" id="p{{ p.id }}-form" hidden><td colspan="9">
+      {% if current_user.is_owner %}
+      <form method="post" action="{{ url_for('edit_property', pid=p.id) }}">{{ csrf() }}<input type="hidden" name="next" value="{{ request.full_path }}">
+        <div class="caps" style="margin-bottom:12px;color:var(--green)">Property</div>{{ propfields(p) }}
+        <div class="form-actions"><button class="btn" type="submit">Save property</button></div></form>
+      {% endif %}
+      {% if t %}
+      <form method="post" action="{{ url_for('edit_tenancy', tid=t.id) }}" class="form-part">{{ csrf() }}<input type="hidden" name="next" value="{{ request.full_path }}">
+        <div class="caps" style="margin-bottom:12px;color:var(--green)">Tenant · since {{ t.start_date|d }}</div>
+        {% with required=True %}{% include "admin/_tenantfields.html" %}{% endwith %}
+        <div class="form-actions"><button class="btn" type="submit">Save tenant</button>
+          {% if current_user.is_owner %}<button class="btn-link danger" type="submit" form="del-t{{ t.id }}">Delete tenancy</button>{% endif %}</div>
+      </form>
+      {% if current_user.is_owner %}<form id="del-t{{ t.id }}" method="post" action="{{ url_for('delete_tenancy', tid=t.id) }}" onsubmit="return confirm('Delete the tenancy for {{ t.tenant.name }} with its rent history, payments and deposit? It cannot be undone.')">{{ csrf() }}<input type="hidden" name="next" value="{{ request.full_path }}"></form>{% endif %}
+      {% endif %}
+      <div class="form-actions"><button class="btn-link" type="button" onclick="rdOpen('p{{ p.id }}-form')">Close</button></div>
     </td></tr>
-  {% else %}<tr><td colspan="6" class="empty">No properties yet.</td></tr>{% endfor %}
+    {% if not t and not p.archived %}
+    <tr class="formrow" id="p{{ p.id }}-tenant-form" hidden><td colspan="9">
+      <form method="post" action="{{ url_for('add_tenant', pid=p.id) }}">{{ csrf() }}<input type="hidden" name="next" value="{{ request.full_path }}">
+        <div class="caps" style="margin-bottom:12px;color:var(--green)">New tenant for {{ p.name }}</div>
+        {% with t=None, required=True %}{% include "admin/_tenantfields.html" %}{% endwith %}
+        <div class="form-actions"><button class="btn btn-big" type="submit">Save tenant</button><button class="btn-link" type="button" onclick="rdOpen('p{{ p.id }}-tenant-form')">Cancel</button></div>
+      </form>
+    </td></tr>
+    {% endif %}
+  {% else %}<tr><td colspan="9" class="empty">No properties{{ ' in this group' if g else ' yet' }}.</td></tr>{% endfor %}
   </tbody></table></div></section>
 {% endblock %}

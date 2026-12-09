@@ -4,18 +4,22 @@ import secrets
 from datetime import date, datetime, timedelta, timezone
 from functools import wraps
 
-from flask import (Flask, abort, flash, redirect, render_template, request, session, url_for)
+from flask import (Flask, abort, flash, redirect, render_template, request, send_from_directory, session,
+                   url_for)
 from flask_login import (LoginManager, current_user, login_required, login_user, logout_user)
 from markupsafe import Markup, escape
+from sqlalchemy import inspect
 
 import services as S
-from models import (CashHandover, Category, Deposit, Expense, PaymentMethod, Property, RentCharge, Tenancy,
-                    Tenant, User, db)
+from models import (ROLE_LABELS, CashHandover, Category, Deposit, Expense, Payment, PaymentMethod, Property,
+                    PropertyGroup, RentCharge, Tenancy, Tenant, User, db)
 
 MAX_FAILED_LOGINS = 5
 LOCKOUT = timedelta(minutes=15)
-ADMIN_TABS = [("properties", "Properties"), ("tenants", "Tenants"), ("people", "People"),
+ADMIN_TABS = [("properties", "Properties & tenants"), ("groups", "Groups"), ("people", "People"),
               ("categories", "Expense categories"), ("methods", "Payment methods")]
+OLD_DB_MESSAGE = ("This database was made by an earlier version of RentDesk. Delete the 'instance' folder "
+                  "and run seed.py again (see README).")
 
 
 # ---------------------------------------------------------------- formatting
@@ -69,6 +73,13 @@ def parse_date(v):
         return None
 
 
+def parse_int(v, default=0):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return default
+
+
 def ordinal(n):
     return f"{n}{'th' if 11 <= n % 100 <= 13 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
 
@@ -103,6 +114,9 @@ def create_app(config=None):
         return db.session.get(User, int(uid))
 
     with app.app_context():
+        insp = inspect(db.engine)
+        if insp.has_table("rent_charge") and "paid_on" in {c["name"] for c in insp.get_columns("rent_charge")}:
+            raise SystemExit(OLD_DB_MESSAGE)
         db.create_all()
 
     def today():
@@ -110,7 +124,7 @@ def create_app(config=None):
 
     app.jinja_env.filters.update(money=money, d=fmt_date, ordinal=ordinal, inr=indian_number)
     app.jinja_env.globals.update(period_label=S.period_label, charge_status=S.charge_status,
-                                 admin_tabs=ADMIN_TABS)
+                                 admin_tabs=ADMIN_TABS, role_labels=ROLE_LABELS, owed_months=S.owed_months)
 
     # ------------------------------------------------------------ CSRF (small, no extra package)
     def csrf_token():
@@ -126,12 +140,12 @@ def create_app(config=None):
             sent = request.form.get("_csrf", "")
             if not sent or not secrets.compare_digest(sent, session.get("_csrf", "")):
                 abort(400, "Form expired. Go back, reload the page and try again.")
-        if current_user.is_authenticated and request.endpoint not in ("static", "login", "logout"):
+        if current_user.is_authenticated and request.endpoint not in ("static", "login", "logout", "favicon"):
             S.ensure_charges(today())
 
     @app.context_processor
     def inject():
-        return {"today": today(), "current_period": S.period_of(today())}
+        return {"today": today(), "current_period": S.period_of(today()), "year": today().year}
 
     def owner_required(f):
         @wraps(f)
@@ -148,6 +162,10 @@ def create_app(config=None):
             p = cur
         return p
 
+    def selected_group():
+        g = request.args.get("group", "")
+        return g if g == "none" or g.isdigit() else ""
+
     def month_nav(p):
         cur = S.period_of(today())
         nxt = S.add_months(p, 1)
@@ -159,12 +177,22 @@ def create_app(config=None):
             abort(403)
         return prop
 
+    def get_tenancy(tid):
+        t = db.session.get(Tenancy, tid) or abort(404)
+        if not S.can_see_property(current_user, t.property):
+            abort(403)
+        return t
+
     def active_methods():
         return PaymentMethod.query.filter_by(active=True).order_by(PaymentMethod.id).all()
 
     def back(default):
         nxt = request.form.get("next") or ""
         return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else default)
+
+    @app.route("/favicon.ico")
+    def favicon():
+        return send_from_directory(app.static_folder, "favicon.svg", mimetype="image/svg+xml")
 
     # ------------------------------------------------------------ sign in
     @app.route("/login", methods=["GET", "POST"])
@@ -206,14 +234,15 @@ def create_app(config=None):
     @login_required
     def dashboard():
         p = selected_period()
-        m = S.dashboard(current_user, p, today())
-        return render_template("dashboard.html", m=m, p=p, nav=month_nav(p), cash=S.cash_summary(current_user),
-                               operators=User.query.filter_by(role="operator", active=True).all())
+        g = selected_group()
+        m = S.dashboard(current_user, p, today(), g)
+        return render_template("dashboard.html", m=m, p=p, g=g, nav=month_nav(p), groups=S.groups(),
+                               cash=S.cash_summary(current_user))
 
     @app.route("/handover", methods=["POST"])
     @login_required
     def handover():
-        op_id = int(request.form.get("operator_id") or current_user.id)
+        op_id = parse_int(request.form.get("operator_id"), current_user.id)
         if not current_user.is_owner and op_id != current_user.id:
             abort(403)
         op = db.session.get(User, op_id) or abort(404)
@@ -223,70 +252,87 @@ def create_app(config=None):
             flash("Enter the amount handed over.", "error")
         else:
             db.session.add(CashHandover(operator_id=op.id, date=d, amount=amount,
-                                        to=request.form.get("to") or None, note=request.form.get("note") or None))
+                                        to=(request.form.get("to") or "").strip() or None,
+                                        reference=(request.form.get("reference") or "").strip() or None,
+                                        note=request.form.get("note") or None))
             db.session.commit()
-            flash(Markup(f"Handover of {money(amount)} recorded for {escape(op.name)}."), "ok")
+            flash(Markup(f"Handover of {money(amount)} from {escape(op.name)} recorded."), "ok")
         return back(url_for("dashboard"))
 
     # ------------------------------------------------------------ rent
+    RENT_FILTERS = [("all", "All"), ("paid", "Paid"), ("due", "Due soon"), ("outstanding", "Outstanding"),
+                    ("overdue", "Overdue"), ("laggard", "Laggard")]
+
     @app.route("/rent")
     @login_required
     def rent():
         p = selected_period()
+        g = selected_group()
         status = request.args.get("status", "all")
         op = request.args.get("operator", "")
-        q = S.charges_query(current_user).filter(RentCharge.period == p)
+        as_of = min(today(), S.period_end(p))
+        base = S.charges_query(current_user, g)
         if current_user.is_owner and op.isdigit():
-            q = q.filter(Property.operator_id == int(op))
-        rows = []
-        for c in q.order_by(Property.name).all():
-            st = S.charge_status(c, today())
-            rows.append({"c": c, "st": st})
-        counts = {"all": len(rows)}
-        for k in ("paid", "due", "overdue"):
-            counts[k] = sum(1 for r in rows if r["st"][0] == k or (k == "paid" and r["st"][0] == "advance"))
-        if status in ("paid", "due", "overdue"):
-            rows = [r for r in rows if r["st"][0] == status or (status == "paid" and r["st"][0] == "advance")]
-        earlier = []
-        for c in S.charges_query(current_user).filter(RentCharge.period < p, RentCharge.paid_on.is_(None)) \
-                .order_by(RentCharge.period).all():
-            earlier.append({"c": c, "st": S.charge_status(c, today())})
-        return render_template("rent.html", rows=rows, earlier=earlier, p=p, nav=month_nav(p), status=status,
-                               counts=counts, op=op, methods=active_methods(),
+            base = base.filter(Property.operator_id == int(op))
+        rows = [{"c": c, "st": S.charge_status(c, as_of)}
+                for c in base.filter(RentCharge.period == p).order_by(Property.name).all()]
+        earlier = [{"c": c, "st": S.charge_status(c, as_of)}
+                   for c in base.filter(RentCharge.period < p).order_by(RentCharge.period).all() if c.balance > 0]
+        # "Paid" counts this month only; the late bands also count unpaid months from earlier.
+        counts = {"all": len(rows), "paid": sum(1 for r in rows if S.bucket(r["st"][0]) == "paid")}
+        for k, _ in RENT_FILTERS[2:]:
+            counts[k] = sum(1 for r in rows + earlier if r["st"][0] == k)
+        if status == "paid":
+            rows = [r for r in rows if S.bucket(r["st"][0]) == "paid"]
+        elif status != "all":
+            rows = [r for r in rows + earlier if r["st"][0] == status]
+            earlier = []
+        bar, bar_total = S.status_breakdown(base.all(), p, as_of)
+        return render_template("rent.html", rows=rows, earlier=earlier, p=p, g=g, nav=month_nav(p), status=status,
+                               counts=counts, op=op, methods=active_methods(), filters=RENT_FILTERS,
+                               groups=S.groups(), bar=bar, bar_total=bar_total,
                                operators=User.query.filter_by(role="operator").order_by(User.name).all())
 
-    @app.route("/rent/<int:cid>/pay", methods=["POST"])
+    @app.route("/tenancy/<int:tid>/pay", methods=["POST"])
     @login_required
-    def pay(cid):
-        c = db.session.get(RentCharge, cid) or abort(404)
-        if not S.can_see_property(current_user, c.tenancy.property):
-            abort(403)
-        method = db.session.get(PaymentMethod, int(request.form.get("method_id") or 0))
-        paid_on = parse_date(request.form.get("paid_on")) or today()
-        months = int(request.form.get("months") or 1)
-        if months not in (1, 2, 3, 6, 12):
-            months = 1
+    def pay(tid):
+        t = get_tenancy(tid)
+        f = request.form
+        method = db.session.get(PaymentMethod, parse_int(f.get("method_id")))
+        amount = parse_amount(f.get("amount"))
+        paid_on = parse_date(f.get("paid_on")) or today()
         if not method:
             flash("Choose how the rent was paid.", "error")
-            return back(url_for("rent", month=c.period))
-        paid = S.mark_paid(c, paid_on, method, months, current_user, request.form.get("note"))
-        if paid:
-            total = sum(x.amount for x in paid)
-            span = S.period_label(paid[0].period, True)
-            if len(paid) > 1:
-                span += " to " + S.period_label(paid[-1].period, True)
-            flash(Markup(f"{escape(c.tenancy.tenant.name)}: {span} marked paid, {money(total)}."), "ok")
-        return back(url_for("rent", month=c.period))
+        elif not amount:
+            flash("Enter the amount received.", "error")
+        else:
+            pay_ = S.apply_payment(t, amount, paid_on, method, current_user, f.get("reference"), f.get("note"))
+            months = sorted({a.charge.period for a in pay_.allocations})
+            span = ""
+            if months:
+                span = S.period_label(months[0], True) + (
+                    " to " + S.period_label(months[-1], True) if len(months) > 1 else "")
+            msg = f"{escape(t.tenant.name)}: {money(amount)} recorded"
+            if span:
+                msg += f", applied to {span}"
+            part = [a.charge for a in pay_.allocations if not a.charge.is_paid]
+            if part:
+                msg += f". {S.period_label(part[0].period, True)} is part paid, {money(part[0].balance)} left"
+            if pay_.unallocated:
+                msg += f". {money(pay_.unallocated)} is beyond the tenancy's end and kept as credit"
+            flash(Markup(msg + "."), "ok")
+        return back(url_for("rent"))
 
-    @app.route("/rent/<int:cid>/undo", methods=["POST"])
+    @app.route("/payment/<int:pid>/undo", methods=["POST"])
     @login_required
-    def undo(cid):
-        c = db.session.get(RentCharge, cid) or abort(404)
-        if not S.can_see_property(current_user, c.tenancy.property):
+    def undo(pid):
+        pay_ = db.session.get(Payment, pid) or abort(404)
+        if not S.can_see_property(current_user, pay_.tenancy.property):
             abort(403)
-        S.undo_payment(c)
-        flash(f"Payment for {S.period_label(c.period)} undone.", "ok")
-        return back(url_for("rent", month=c.period))
+        amount = pay_.amount
+        S.undo_payment(pay_, today())
+        flash(Markup(f"Payment of {money(amount)} undone."), "ok")
+        return back(url_for("rent"))
 
     # ------------------------------------------------------------ property detail
     @app.route("/property/<int:pid>")
@@ -296,28 +342,24 @@ def create_app(config=None):
         t = prop.active_tenancy(today())
         charges = (RentCharge.query.join(Tenancy).filter(Tenancy.property_id == prop.id)
                    .order_by(RentCharge.period.desc()).all())
+        payments = (Payment.query.join(Tenancy).filter(Tenancy.property_id == prop.id)
+                    .order_by(Payment.date.desc(), Payment.id.desc()).all())
         p = S.period_of(today())
         fy = S.fy_start(p)
-        expenses = Expense.query.filter_by(property_id=prop.id).order_by(Expense.date.desc()).all()
-        arrears = sum(c.amount for c in charges if S.charge_status(c, today())[0] == "overdue")
         past = [x for x in prop.tenancies if x is not t]
         refundable = [d for d in (x.deposit for x in prop.tenancies) if d and not d.refunded_on]
-        prepaid = []
-        for x in past:
-            prepaid += S.prepaid_after_end(x)
+        prepaid = [c for x in past for c in S.prepaid_after_end(x)]
         return render_template(
-            "property_detail.html", prop=prop, t=t, charges=charges, expenses=expenses, arrears=arrears,
-            ytd=sum(c.amount for c in charges if c.paid_on and fy <= c.period <= p),
-            ytd_exp=sum(e.amount for e in expenses if e.date >= S.period_start(fy)),
+            "property_detail.html", prop=prop, t=t, charges=charges, payments=payments,
+            arrears=sum(c.balance for c in charges if c.period <= p),
+            ytd=sum(min(c.paid, c.amount) for c in charges if fy <= c.period <= p),
             advance_to=S.paid_in_advance_to(t, today()) if t else None, past=past, refundable=refundable,
             prepaid=prepaid, methods=active_methods())
 
     @app.route("/tenancy/<int:tid>/end", methods=["POST"])
     @login_required
     def end_tenancy(tid):
-        t = db.session.get(Tenancy, tid) or abort(404)
-        if not S.can_see_property(current_user, t.property):
-            abort(403)
+        t = get_tenancy(tid)
         d = parse_date(request.form.get("end_date"))
         if not d or d < t.start_date:
             flash("Enter a move-out date on or after the start date.", "error")
@@ -346,7 +388,7 @@ def create_app(config=None):
         dep.refunded_amount = refunded
         dep.deductions = deductions
         dep.deduction_note = request.form.get("deduction_note") or None
-        dep.refund_method = db.session.get(PaymentMethod, int(request.form.get("method_id") or 0))
+        dep.refund_method = db.session.get(PaymentMethod, parse_int(request.form.get("method_id")))
         dep.refunded_by_id = current_user.id
         db.session.commit()
         flash(Markup(f"Deposit refund of {money(refunded)} recorded."), "ok")
@@ -355,10 +397,8 @@ def create_app(config=None):
     @app.route("/tenancy/<int:tid>/deposit", methods=["POST"])
     @login_required
     def add_deposit(tid):
-        t = db.session.get(Tenancy, tid) or abort(404)
-        if not S.can_see_property(current_user, t.property):
-            abort(403)
-        amount = parse_amount(request.form.get("amount"))
+        t = get_tenancy(tid)
+        amount = parse_amount(request.form.get("dep_amount"))
         if t.deposit or not amount:
             flash("Enter a deposit amount.", "error")
         else:
@@ -369,35 +409,28 @@ def create_app(config=None):
 
     def _add_deposit(t, amount, form):
         db.session.add(Deposit(tenancy=t, amount=amount,
-                               received_on=parse_date(form.get("dep_received_on") or form.get("received_on"))
-                               or t.start_date,
-                               method_id=int(form.get("dep_method_id") or form.get("method_id") or 0) or None,
-                               recorded_by_id=current_user.id,
-                               note=form.get("dep_note") or form.get("note") or None))
+                               received_on=parse_date(form.get("dep_received_on")) or t.start_date,
+                               method_id=parse_int(form.get("dep_method_id")) or None,
+                               recorded_by_id=current_user.id, note=form.get("dep_note") or None))
 
     # ------------------------------------------------------------ expenses
     @app.route("/expenses")
     @login_required
     def expenses():
         p = selected_period()
+        g = selected_group()
         cat = request.args.get("category", "")
-        prop = request.args.get("property", "")
-        q = S.expenses_query(current_user).filter(Expense.date >= S.period_start(p),
-                                                  Expense.date <= S.period_end(p))
+        q = S.expenses_query(current_user, g).filter(Expense.date >= S.period_start(p),
+                                                     Expense.date <= S.period_end(p))
         if cat.isdigit():
             q = q.filter(Expense.category_id == int(cat))
-        if prop == "general":
-            q = q.filter(Expense.property_id.is_(None))
-        elif prop.isdigit():
-            q = q.filter(Expense.property_id == int(prop))
         rows = q.order_by(Expense.date.desc(), Expense.id.desc()).all()
         payers = User.query.filter(User.active.is_(True)).order_by(User.role, User.name).all()
-        return render_template("expenses.html", rows=rows, total=sum(e.amount for e in rows), p=p,
-                               nav=month_nav(p), cat=cat, prop=prop,
+        return render_template("expenses.html", rows=rows, total=sum(e.amount for e in rows), p=p, g=g,
+                               nav=month_nav(p), cat=cat, groups=S.groups(),
                                categories=Category.query.filter_by(active=True).order_by(Category.name).all(),
                                all_categories=Category.query.order_by(Category.name).all(),
-                               properties=S.visible_properties(current_user), methods=active_methods(),
-                               payers=payers)
+                               methods=active_methods(), payers=payers)
 
     @app.route("/expenses/add", methods=["POST"])
     @login_required
@@ -405,16 +438,17 @@ def create_app(config=None):
         f = request.form
         amount = parse_amount(f.get("amount"))
         d = parse_date(f.get("date"))
-        cat = db.session.get(Category, int(f.get("category_id") or 0))
-        prop_id = int(f.get("property_id") or 0) or None
-        if prop_id:
-            get_prop(prop_id)
+        cat = db.session.get(Category, parse_int(f.get("category_id")))
+        group_id = parse_int(f.get("group_id")) or None
+        if group_id and not db.session.get(PropertyGroup, group_id):
+            abort(400)
         if not (amount and d and cat):
             flash("Date, category and amount are needed.", "error")
             return back(url_for("expenses"))
         db.session.add(Expense(date=d, amount=amount, category=cat, description=f.get("description") or None,
-                               property_id=prop_id, method_id=int(f.get("method_id") or 0) or None,
-                               paid_by_id=int(f.get("paid_by_id") or 0) or None, recorded_by_id=current_user.id))
+                               group_id=group_id, paid_to=(f.get("paid_to") or "").strip() or None,
+                               method_id=parse_int(f.get("method_id")) or None,
+                               paid_by_id=parse_int(f.get("paid_by_id")) or None, recorded_by_id=current_user.id))
         db.session.commit()
         flash(Markup(f"Expense of {money(amount)} added."), "ok")
         return back(url_for("expenses", month=S.period_of(d)))
@@ -427,71 +461,106 @@ def create_app(config=None):
             abort(403)
         db.session.delete(e)
         db.session.commit()
-        flash("Expense removed.", "ok")
+        flash("Expense deleted.", "ok")
         return back(url_for("expenses"))
 
     # ------------------------------------------------------------ admin
     @app.route("/admin")
     @login_required
     def admin():
-        return redirect(url_for("admin_tab", tab="properties" if current_user.is_owner else "tenants"))
+        return redirect(url_for("admin_tab", tab="properties"))
 
     @app.route("/admin/<tab>")
     @login_required
     def admin_tab(tab):
         if tab not in dict(ADMIN_TABS):
             abort(404)
-        if tab != "tenants" and not current_user.is_owner:
+        if tab != "properties" and not current_user.is_owner:
             abort(403)
-        ctx = {"tab": tab, "methods": active_methods()}
+        ctx = {"tab": tab, "methods": active_methods(), "groups": S.groups()}
         if tab == "properties":
-            ctx["properties"] = Property.query.order_by(Property.archived, Property.name).all()
+            g = selected_group()
+            ctx["g"] = g
+            ctx["properties"] = S.visible_properties(current_user, include_archived=True, group_id=g)
             ctx["operators"] = User.query.filter_by(role="operator", active=True).order_by(User.name).all()
-        elif tab == "tenants":
-            show = request.args.get("show", "current")
-            props = S.visible_properties(current_user, include_archived=True)
-            ts = (Tenancy.query.filter(Tenancy.property_id.in_([x.id for x in props]))
-                  .order_by(Tenancy.start_date.desc()).all())
-            ctx["tenancies"] = [t for t in ts if t.is_current(today()) == (show == "current")]
-            ctx["show"] = show
-            ctx["vacant"] = S.vacant_properties(current_user, today())
-            ctx["preselect"] = request.args.get("property", "")
             statuses = {}
-            for t in ctx["tenancies"]:
-                cur = next((c for c in t.charges if c.period == S.period_of(today())), None)
-                late = [c for c in t.charges if S.charge_status(c, today())[0] == "overdue"]
-                statuses[t.id] = ("overdue", "Overdue") if late else \
-                    (S.charge_status(cur, today())[:2] if cur else None)
+            for prop in ctx["properties"]:
+                t = prop.active_tenancy(today())
+                if t:
+                    owed = [c for c in t.charges if c.balance > 0 and c.period <= S.period_of(today())]
+                    worst = max(owed, key=lambda c: S.charge_status(c, today())[2], default=None)
+                    statuses[prop.id] = (S.charge_status(worst, today()) if worst else ("paid", "Paid", 0),
+                                         sum(c.balance for c in owed))
             ctx["statuses"] = statuses
+        elif tab == "groups":
+            ctx["counts"] = {grp.id: (len(grp.properties), Expense.query.filter_by(group_id=grp.id).count())
+                             for grp in ctx["groups"]}
         elif tab == "people":
             ctx["people"] = User.query.order_by(User.active.desc(), User.role, User.name).all()
         elif tab == "categories":
-            ctx["categories"] = Category.query.order_by(Category.active.desc(), Category.name).all()
+            ctx["items"] = Category.query.order_by(Category.active.desc(), Category.name).all()
         elif tab == "methods":
-            ctx["all_methods"] = PaymentMethod.query.order_by(PaymentMethod.active.desc(), PaymentMethod.id).all()
+            ctx["items"] = PaymentMethod.query.order_by(PaymentMethod.active.desc(), PaymentMethod.id).all()
         return render_template(f"admin/{tab}.html", **ctx)
 
-    # properties
+    # properties & tenants
     def _property_from_form(prop, f):
         prop.name = f.get("name", "").strip()
+        prop.group_id = parse_int(f.get("group_id")) or None
         prop.address = f.get("address") or None
         prop.city = f.get("city") or None
         prop.country = f.get("country") or "India"
-        prop.operator_id = int(f.get("operator_id") or 0) or None
+        prop.operator_id = parse_int(f.get("operator_id")) or None
         prop.notes = f.get("notes") or None
         return bool(prop.name)
+
+    def _tenancy_from_form(prop, f):
+        """Validate and build a tenancy from the tenant part of a form. Returns (tenancy or None, error)."""
+        name = (f.get("tenant_name") or "").strip()
+        if not name:
+            return None, None  # tenant part left blank
+        rent_amt = parse_amount(f.get("monthly_rent"))
+        start = parse_date(f.get("start_date"))
+        end = parse_date(f.get("end_date"))
+        due_day = parse_int(f.get("due_day"), 1)
+        missing = [lbl for ok, lbl in ((rent_amt, "monthly rent"), (start, "start date")) if not ok]
+        if missing:
+            return None, "Please add the " + " and ".join(missing) + "."
+        if end and end < start:
+            return None, "The end date must be after the start date."
+        if not 1 <= due_day <= 28:
+            return None, "Due day must be between 1 and 28."
+        tenant = Tenant(name=name, phone=f.get("phone") or None, email=f.get("email") or None,
+                        id_note=f.get("id_note") or None)
+        return Tenancy(property=prop, tenant=tenant, monthly_rent=rent_amt, due_day=due_day, start_date=start,
+                       end_date=end), None
 
     @app.route("/admin/properties/add", methods=["POST"])
     @login_required
     @owner_required
     def add_property():
+        f = request.form
         prop = Property()
-        if not _property_from_form(prop, request.form):
+        if not _property_from_form(prop, f):
             flash("A property needs a name.", "error")
+            return redirect(url_for("admin_tab", tab="properties") + "#add")
+        t, err = _tenancy_from_form(prop, f)
+        if err:
+            flash(err, "error")
+            return redirect(url_for("admin_tab", tab="properties") + "#add")
+        db.session.add(prop)
+        msg = f"{prop.name} added"
+        if t:
+            db.session.add(t)
+            dep = parse_amount(f.get("dep_amount"))
+            if dep:
+                _add_deposit(t, dep, f)
+            msg += f" and let to {t.tenant.name}. Rent is charged from {S.period_label(S.period_of(t.start_date))}"
         else:
-            db.session.add(prop)
-            db.session.commit()
-            flash(f"{prop.name} added. It is vacant until you add a tenant.", "ok")
+            msg += ". It is vacant until you add a tenant"
+        db.session.commit()
+        S.ensure_charges(today())
+        flash(msg + ".", "ok")
         return redirect(url_for("admin_tab", tab="properties"))
 
     @app.route("/admin/properties/<int:pid>/edit", methods=["POST"])
@@ -507,6 +576,37 @@ def create_app(config=None):
             flash("A property needs a name.", "error")
         return back(url_for("admin_tab", tab="properties"))
 
+    @app.route("/admin/properties/<int:pid>/tenant", methods=["POST"])
+    @login_required
+    def add_tenant(pid):
+        prop = get_prop(pid)
+        if not prop.is_vacant(today()) or prop.archived:
+            flash(f"{prop.name} already has a tenant. End that tenancy first.", "error")
+            return back(url_for("admin_tab", tab="properties"))
+        t, err = _tenancy_from_form(prop, request.form)
+        if err or not t:
+            flash(err or "Please add the tenant's name.", "error")
+            return back(url_for("admin_tab", tab="properties"))
+        db.session.add(t)
+        dep = parse_amount(request.form.get("dep_amount"))
+        if dep:
+            _add_deposit(t, dep, request.form)
+        db.session.commit()
+        S.ensure_charges(today())
+        flash(f"{t.tenant.name} added to {prop.name}. Rent is charged from "
+              f"{S.period_label(S.period_of(t.start_date))}.", "ok")
+        return back(url_for("admin_tab", tab="properties"))
+
+    @app.route("/admin/properties/<int:pid>/delete", methods=["POST"])
+    @login_required
+    @owner_required
+    def delete_property(pid):
+        prop = db.session.get(Property, pid) or abort(404)
+        name = prop.name
+        S.delete_property(prop)
+        flash(f"{name} deleted, with its tenancies, rent history, payments and deposits.", "ok")
+        return redirect(url_for("admin_tab", tab="properties"))
+
     @app.route("/admin/properties/<int:pid>/archive", methods=["POST"])
     @login_required
     @owner_required
@@ -520,101 +620,93 @@ def create_app(config=None):
             flash(f"{prop.name} {'archived' if prop.archived else 'restored'}.", "ok")
         return redirect(url_for("admin_tab", tab="properties"))
 
-    # tenants
-    @app.route("/admin/tenants/add", methods=["POST"])
-    @login_required
-    def add_tenant():
-        f = request.form
-        prop = get_prop(int(f.get("property_id") or 0))
-        name = f.get("name", "").strip()
-        rent_amt = parse_amount(f.get("monthly_rent"))
-        start = parse_date(f.get("start_date"))
-        end = parse_date(f.get("end_date"))
-        due_day = int(f.get("due_day") or 1)
-        errors = []
-        if not name:
-            errors.append("tenant name")
-        if not rent_amt:
-            errors.append("monthly rent")
-        if not start:
-            errors.append("start date")
-        if errors:
-            flash("Please add the " + ", ".join(errors) + ".", "error")
-        elif not prop.is_vacant(today()) or prop.archived:
-            flash(f"{prop.name} already has a tenant. End that tenancy first.", "error")
-        elif end and end < start:
-            flash("The end date must be after the start date.", "error")
-        elif not 1 <= due_day <= 28:
-            flash("Due day must be between 1 and 28.", "error")
-        else:
-            tenant = Tenant(name=name, phone=f.get("phone") or None, email=f.get("email") or None,
-                            id_note=f.get("id_note") or None)
-            t = Tenancy(property=prop, tenant=tenant, monthly_rent=rent_amt, due_day=due_day,
-                        start_date=start, end_date=end)
-            db.session.add_all([tenant, t])
-            dep = parse_amount(f.get("dep_amount"))
-            if dep:
-                _add_deposit(t, dep, f)
-            db.session.commit()
-            S.ensure_charges(today())
-            flash(f"{name} added to {prop.name}. Rent is charged from {S.period_label(S.period_of(start))}.",
-                  "ok")
-            return redirect(url_for("admin_tab", tab="tenants"))
-        return redirect(url_for("admin_tab", tab="tenants", property=prop.id) + "#add")
-
     @app.route("/admin/tenancies/<int:tid>/edit", methods=["POST"])
     @login_required
     def edit_tenancy(tid):
-        t = db.session.get(Tenancy, tid) or abort(404)
-        if not S.can_see_property(current_user, t.property):
-            abort(403)
+        t = get_tenancy(tid)
         f = request.form
-        t.tenant.name = f.get("name", "").strip() or t.tenant.name
+        t.tenant.name = (f.get("tenant_name") or "").strip() or t.tenant.name
         t.tenant.phone = f.get("phone") or None
         t.tenant.email = f.get("email") or None
         t.tenant.id_note = f.get("id_note") or None
         new_rent = parse_amount(f.get("monthly_rent"))
-        if new_rent and new_rent != t.monthly_rent:
+        if new_rent:
             t.monthly_rent = new_rent  # existing months keep their amount; new months use the new rent
-        due = int(f.get("due_day") or t.due_day)
+        due = parse_int(f.get("due_day"), t.due_day)
         if 1 <= due <= 28:
             t.due_day = due
         end = parse_date(f.get("end_date"))
         if end and end < t.start_date:
             db.session.rollback()
             flash("The end date must be after the start date.", "error")
-            return back(url_for("admin_tab", tab="tenants"))
+            return back(url_for("admin_tab", tab="properties"))
         db.session.commit()
-        if (end or None) != t.end_date:
+        if end != t.end_date:
             if end:
                 S.end_tenancy(t, end)
             else:
                 t.end_date = None
                 db.session.commit()
         flash(f"{t.tenant.name} saved.", "ok")
-        return back(url_for("admin_tab", tab="tenants"))
+        return back(url_for("admin_tab", tab="properties"))
+
+    @app.route("/admin/tenancies/<int:tid>/delete", methods=["POST"])
+    @login_required
+    @owner_required
+    def delete_tenancy(tid):
+        t = db.session.get(Tenancy, tid) or abort(404)
+        name, pid = t.tenant.name, t.property_id
+        S.delete_tenancy(t)
+        flash(f"Tenancy for {name} deleted, with its rent history, payments and deposit.", "ok")
+        return back(url_for("property_detail", pid=pid))
+
+    # groups
+    @app.route("/admin/groups/add", methods=["POST"])
+    @app.route("/admin/groups/<int:oid>/rename", methods=["POST"])
+    @login_required
+    @owner_required
+    def save_group(oid=None):
+        return _save_simple(PropertyGroup, oid, "groups")
+
+    @app.route("/admin/groups/<int:oid>/delete", methods=["POST"])
+    @login_required
+    @owner_required
+    def delete_group(oid):
+        grp = db.session.get(PropertyGroup, oid) or abort(404)
+        Property.query.filter_by(group_id=grp.id).update({"group_id": None})
+        Expense.query.filter_by(group_id=grp.id).update({"group_id": None})
+        name = grp.name
+        db.session.delete(grp)
+        db.session.commit()
+        flash(f"Group {name} deleted. Its properties and expenses now have no group.", "ok")
+        return redirect(url_for("admin_tab", tab="groups"))
 
     # people
+    def _role(v):
+        return v if v in ROLE_LABELS else "staff"
+
     @app.route("/admin/people/add", methods=["POST"])
     @login_required
     @owner_required
     def add_person():
         f = request.form
-        role = f.get("role") if f.get("role") in ("operator", "payer", "owner") else "payer"
+        role = _role(f.get("role"))
         email = (f.get("email") or "").strip().lower() or None
+        pw = f.get("password", "")
         if not f.get("name", "").strip():
             flash("A person needs a name.", "error")
         elif email and User.query.filter(db.func.lower(User.email) == email).first():
             flash("Someone already uses that email.", "error")
-        elif role != "payer" and not (email and len(f.get("password", "")) >= 8):
-            flash("People who sign in need an email and a password of at least 8 characters.", "error")
+        elif role != "staff" and not (email and len(pw) >= 8):
+            flash("Owners and accountants sign in, so they need an email and a password of at least 8 characters.",
+                  "error")
         else:
             u = User(name=f["name"].strip(), email=email, phone=f.get("phone") or None, role=role)
-            if role != "payer":
-                u.set_password(f["password"])
+            if role != "staff":
+                u.set_password(pw)
             db.session.add(u)
             db.session.commit()
-            flash(f"{u.name} added.", "ok")
+            flash(f"{u.name} added as {u.role_label}.", "ok")
         return redirect(url_for("admin_tab", tab="people"))
 
     @app.route("/admin/people/<int:uid>/edit", methods=["POST"])
@@ -624,35 +716,30 @@ def create_app(config=None):
         u = db.session.get(User, uid) or abort(404)
         f = request.form
         email = (f.get("email") or "").strip().lower() or None
-        clash = email and User.query.filter(db.func.lower(User.email) == email, User.id != u.id).first()
-        if clash:
+        role = _role(f.get("role", u.role))
+        if email and User.query.filter(db.func.lower(User.email) == email, User.id != u.id).first():
             flash("Someone already uses that email.", "error")
+        elif u.id == current_user.id and role != "owner":
+            flash("You can't change your own type. Ask another owner.", "error")
+        elif role != "staff" and (not email or (not u.password_hash and len(f.get("password", "")) < 8)):
+            flash("To sign in, this person needs an email and a password (8+ characters).", "error")
         else:
             u.name = f.get("name", "").strip() or u.name
-            u.email = email if u.role != "owner" else (email or u.email)
+            u.email = email
             u.phone = f.get("phone") or None
+            u.role = role
+            if f.get("password"):
+                if len(f["password"]) < 8:
+                    flash("Passwords need at least 8 characters.", "error")
+                    db.session.rollback()
+                    return redirect(url_for("admin_tab", tab="people"))
+                u.set_password(f["password"])
+                u.failed_logins, u.locked_until = 0, None
+            if role == "staff":
+                u.password_hash = None
+                Property.query.filter_by(operator_id=u.id).update({"operator_id": None})
             db.session.commit()
             flash(f"{u.name} saved.", "ok")
-        return redirect(url_for("admin_tab", tab="people"))
-
-    @app.route("/admin/people/<int:uid>/password", methods=["POST"])
-    @login_required
-    @owner_required
-    def reset_password(uid):
-        u = db.session.get(User, uid) or abort(404)
-        pw = request.form.get("password", "")
-        if len(pw) < 8:
-            flash("Passwords need at least 8 characters.", "error")
-        elif not u.email:
-            flash("Add an email for this person first.", "error")
-        else:
-            u.set_password(pw)
-            if u.role == "payer":
-                u.role = "operator"
-            u.failed_logins = 0
-            u.locked_until = None
-            db.session.commit()
-            flash(f"Password set for {u.name}. Share it with them privately.", "ok")
         return redirect(url_for("admin_tab", tab="people"))
 
     @app.route("/admin/people/<int:uid>/toggle", methods=["POST"])
@@ -666,6 +753,24 @@ def create_app(config=None):
             u.active = not u.active
             db.session.commit()
             flash(f"{u.name} {'reactivated' if u.active else 'deactivated'}.", "ok")
+        return redirect(url_for("admin_tab", tab="people"))
+
+    @app.route("/admin/people/<int:uid>/delete", methods=["POST"])
+    @login_required
+    @owner_required
+    def delete_person(uid):
+        u = db.session.get(User, uid) or abort(404)
+        used = S.person_in_use(u)
+        if u.id == current_user.id:
+            flash("You can't delete yourself.", "error")
+        elif used:
+            flash(f"{u.name} can't be deleted because they appear in {used}. Deactivate them instead.", "error")
+        else:
+            Property.query.filter_by(operator_id=u.id).update({"operator_id": None})
+            name = u.name
+            db.session.delete(u)
+            db.session.commit()
+            flash(f"{name} deleted.", "ok")
         return redirect(url_for("admin_tab", tab="people"))
 
     # categories and payment methods
@@ -701,15 +806,34 @@ def create_app(config=None):
             flash(f"{name} saved.", "ok")
         return redirect(url_for("admin_tab", tab=tab))
 
+    SIMPLE = {"categories": (Category, S.category_in_use, "expenses"),
+              "methods": (PaymentMethod, S.method_in_use, "payments, expenses or deposits")}
+
     @app.route("/admin/<tab>/<int:oid>/toggle", methods=["POST"])
     @login_required
     @owner_required
     def toggle_simple(tab, oid):
-        model = {"categories": Category, "methods": PaymentMethod}.get(tab) or abort(404)
+        model = (SIMPLE.get(tab) or abort(404))[0]
         obj = db.session.get(model, oid) or abort(404)
         obj.active = not obj.active
         db.session.commit()
         flash(f"{obj.name} {'reactivated' if obj.active else 'deactivated'}.", "ok")
+        return redirect(url_for("admin_tab", tab=tab))
+
+    @app.route("/admin/<tab>/<int:oid>/delete", methods=["POST"])
+    @login_required
+    @owner_required
+    def delete_simple(tab, oid):
+        model, in_use, what = SIMPLE.get(tab) or abort(404)
+        obj = db.session.get(model, oid) or abort(404)
+        n = in_use(obj)
+        if n:
+            flash(f"{obj.name} is used by {n} {what}, so it can't be deleted. Deactivate it instead.", "error")
+        else:
+            name = obj.name
+            db.session.delete(obj)
+            db.session.commit()
+            flash(f"{name} deleted.", "ok")
         return redirect(url_for("admin_tab", tab=tab))
 
     @app.errorhandler(403)
@@ -733,7 +857,10 @@ def _secret_key(folder):
     if not os.path.exists(path):
         with open(path, "w") as fh:
             fh.write(secrets.token_hex(32))
-        os.chmod(path, 0o600)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
     with open(path) as fh:
         return fh.read().strip()
 

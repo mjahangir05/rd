@@ -1,0 +1,19 @@
+{# tenant + deposit parts, used by Add property and Add tenant. `t` may be set for edit (no deposit part then). #}
+<div class="grid-form">
+  <label class="f">Tenant name<input type="text" name="tenant_name" value="{{ t.tenant.name if t else '' }}" {{ 'required' if required }}></label>
+  <label class="f">Phone<input type="tel" name="phone" value="{{ t.tenant.phone or '' if t else '' }}"></label>
+  <label class="f">Email<input type="email" name="email" value="{{ t.tenant.email or '' if t else '' }}"></label>
+  <label class="f">ID note<input type="text" name="id_note" value="{{ t.tenant.id_note or '' if t else '' }}" placeholder="e.g. Aadhaar seen"></label>
+  <label class="f">Monthly rent ₹{% if t %} (from next month){% endif %}<input type="text" inputmode="numeric" name="monthly_rent" value="{{ t.monthly_rent if t else '' }}"></label>
+  <label class="f">Due day<select name="due_day">{% for d in range(1, 29) %}<option value="{{ d }}" {{ 'selected' if (t and d == t.due_day) or (not t and d == 1) }}>{{ d|ordinal }}{{ ' (usual)' if d == 1 }}</option>{% endfor %}</select></label>
+  {% if not t %}<label class="f">Start date<input type="date" name="start_date" value="{{ today.isoformat() }}"></label>{% endif %}
+  <label class="f">End date (optional)<input type="date" name="end_date" value="{{ t.end_date.isoformat() if t and t.end_date else '' }}"></label>
+</div>
+{% if not t %}
+<div class="form-part"><div class="caps">Deposit (optional)</div><div class="grid-form">
+  <label class="f">Amount ₹<input type="text" inputmode="numeric" name="dep_amount" placeholder="Leave blank if none"></label>
+  <label class="f">Received on<input type="date" name="dep_received_on"></label>
+  <label class="f">Paid with<select name="dep_method_id">{% for m in methods %}<option value="{{ m.id }}">{{ m.name }}</option>{% endfor %}</select></label>
+  <label class="f">Note<input type="text" name="dep_note"></label>
+</div></div>
+{% endif %}

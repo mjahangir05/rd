@@ -6,7 +6,7 @@
   {% block action %}{% endblock %}
 </div>
 <nav class="tabs" aria-label="Admin lists">
-  {% for key, label in admin_tabs if current_user.is_owner or key == 'tenants' %}
+  {% for key, label in admin_tabs if current_user.is_owner or key == 'properties' %}
     <a href="{{ url_for('admin_tab', tab=key) }}" class="{{ 'on' if tab == key }}">{{ label }}</a>
   {% endfor %}
 </nav>

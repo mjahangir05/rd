@@ -1,57 +1,63 @@
 {% extends "base.html" %}
-{% from "macros.html" import monthnav, pill, csrf %}
+{% from "macros.html" import monthnav, pill, csrf, statusbar, group_filter %}
 {% block title %}Dashboard{% endblock %}
 {% block body %}
 <div class="page-head">
   <div><div class="caps muted">Dashboard</div><h1>Rent for {{ nav.label }}</h1></div>
-  {{ monthnav(nav, 'dashboard') }}
+  <div class="head-tools">{{ group_filter(groups, g, {'month': p}) }}{{ monthnav(nav, 'dashboard', {'group': g}) }}</div>
 </div>
 
 <section class="hero">
   <div>
     <div class="caps muted">Collected</div>
     <div class="big fig">{{ m.collected|money }}</div>
-    <div class="muted" style="margin-top:8px">of {{ m.expected|money }} expected · {{ m.paid_count }} of {{ m.charge_count }} tenants paid</div>
+    <div class="muted" style="margin-top:8px">of {{ m.expected|money }} expected · {{ m.paid_count }} of {{ m.charge_count }} tenants paid in full</div>
   </div>
   <div style="display:flex;align-items:center;gap:24px;flex-wrap:wrap">
     <div class="ring" style="--p:{{ m.rate }}" role="img" aria-label="{{ m.rate }}% collected"><span class="fig">{{ m.rate }}%</span></div>
     <div style="display:flex;flex-direction:column;gap:10px">
-      <a class="btn-gold btn-big" href="{{ url_for('rent', month=p) }}">Record rent</a>
+      <a class="btn-gold btn-big" href="{{ url_for('rent', month=p, group=g) }}">Record rent</a>
       <a class="btn-line" href="{{ url_for('expenses') }}#add">Add expense</a>
     </div>
   </div>
 </section>
 
+{{ statusbar(m.bar, m.bar_total) }}
+
 <div class="kpis">
+  {% for key, hint in [('due', 'from the 1st to the 15th'), ('outstanding', '16 to 30 days after the 1st'), ('overdue', '31 to 90 days late'), ('laggard', 'more than 90 days late')] %}
+  {% set b = m.bands[key] %}
+  <a class="kpi b-{{ key }}" href="{{ url_for('rent', month=p, status=key, group=g) }}"><span class="caps muted">{{ b.label }}</span><span class="v fig">{{ b.amount|money }}</span><span class="s">{{ b.count }} month{{ '' if b.count == 1 else 's' }} · {{ hint }}</span></a>
+  {% endfor %}
   <div class="kpi"><span class="caps muted">Expected rent</span><span class="v fig">{{ m.expected|money }}</span><span class="s">{{ m.charge_count }} tenancies this month</span></div>
-  <div class="kpi"><span class="caps muted">Outstanding</span><span class="v fig">{{ m.outstanding|money }}</span><span class="s">{{ m.charge_count - m.paid_count }} not paid yet</span></div>
-  <a class="kpi" href="{{ url_for('rent', month=p, status='due') }}"><span class="caps muted">Due soon</span><span class="v fig">{{ m.due_soon }}</span><span class="s">not yet past the due day</span></a>
-  <a class="kpi {{ 'alert' if m.overdue_count }}" href="{{ url_for('rent', month=p, status='overdue') }}"><span class="caps muted">Overdue</span><span class="v fig">{{ m.overdue_count }}</span><span class="s">{{ m.overdue_amount|money }} this month</span></a>
-  <div class="kpi {{ 'alert' if m.arrears }}"><span class="caps muted">Total arrears</span><span class="v fig">{{ m.arrears|money }}</span><span class="s">all unpaid past-due rent</span></div>
-  <a class="kpi" href="{{ url_for('expenses', month=p) }}"><span class="caps muted">Expenses</span><span class="v fig">{{ m.expenses|money }}</span><span class="s">spent in {{ nav.label }}</span></a>
-  <div class="kpi"><span class="caps muted">Net income</span><span class="v fig">{{ m.net|money }}</span><span class="s">collected less expenses</span></div>
-  <div class="kpi"><span class="caps muted">Occupancy</span><span class="v fig">{{ m.occupied }} / {{ m.property_count }}</span><span class="s">Deposits held {{ m.deposits_held|money }}{% if m.advance %} · Received in advance {{ m.advance|money }}{% endif %}</span></div>
+  <a class="kpi" href="{{ url_for('expenses', month=p, group=g) }}"><span class="caps muted">Expenses</span><span class="v fig">{{ m.expenses|money }}</span><span class="s">spent in {{ nav.label }}</span></a>
+  <div class="kpi"><span class="caps muted">Net income</span><span class="v fig">{{ m.net|money }}</span><span class="s">rent collected less expenses</span></div>
+  <div class="kpi"><span class="caps muted">Received by you</span><span class="v fig">{{ m.received|money }}</span><span class="s">bank/UPI rent {{ m.direct|money }} + cash handed over {{ m.handovers|money }}</span></div>
+  <div class="kpi"><span class="caps muted">Total owed</span><span class="v fig">{{ m.arrears|money }}</span><span class="s">every unpaid balance to {{ nav.label }}</span></div>
+  <div class="kpi"><span class="caps muted">Occupancy</span><span class="v fig">{{ m.occupied }} / {{ m.property_count }}</span><span class="s">Deposits held {{ m.deposits_held|money }}{% if m.advance %} · Paid in advance {{ m.advance|money }}{% endif %}</span></div>
 </div>
 
-<div class="two">
+<div class="two two-wide">
   <section class="panel">
     <div class="panel-head"><h2>Cash in hand</h2><span class="fig" style="font-size:28px">{{ cash|sum(attribute='amount')|money }}</span></div>
     {% if cash %}
     <table class="lux"><thead><tr><th>Accountant</th><th>Last handover</th><th class="num">Holding</th></tr></thead><tbody>
-      {% for r in cash %}<tr><td>{{ r.user.name }}</td><td class="muted">{{ r.last_handover|d or 'None yet' }}</td><td class="num fig" style="font-size:20px">{{ r.amount|money }}</td></tr>{% endfor %}
+      {% for r in cash %}<tr><td>{{ r.user.name }}</td><td class="muted small">{% if r.last_handover %}{{ r.last_handover.date|d }}{% if r.last_handover.to %} · to {{ r.last_handover.to }}{% endif %}{% if r.last_handover.reference %} · ref {{ r.last_handover.reference }}{% endif %}{% else %}None yet{% endif %}</td><td class="num fig" style="font-size:20px">{{ r.amount|money }}</td></tr>{% endfor %}
     </tbody></table>
-    <details class="drawer" style="margin-top:16px">
+    <p class="muted small">Cash rent and cash deposits collected, less cash expenses paid and cash handed over. Bank and UPI rent goes straight to you.</p>
+    <details class="drawer" style="margin-top:8px">
       <summary class="btn">Record handover</summary>
       <div class="drawer-body">
         <form method="post" action="{{ url_for('handover') }}">
           {{ csrf() }}<input type="hidden" name="next" value="{{ request.full_path }}">
           <div class="grid-form">
             {% if current_user.is_owner %}
-            <label class="f">Accountant<select name="operator_id">{% for r in cash %}<option value="{{ r.user.id }}">{{ r.user.name }}</option>{% endfor %}</select></label>
-            {% endif %}
+            <label class="f">Accountant who paid<select name="operator_id">{% for r in cash %}<option value="{{ r.user.id }}">{{ r.user.name }}</option>{% endfor %}</select></label>
+            {% else %}<input type="hidden" name="operator_id" value="{{ current_user.id }}">{% endif %}
             <label class="f">Amount ₹<input type="text" inputmode="numeric" name="amount" required></label>
             <label class="f">Date<input type="date" name="date" value="{{ today.isoformat() }}"></label>
-            <label class="f">Given to<input type="text" name="to" value="Deposited to owner's account"></label>
+            <label class="f">Given to<input type="text" name="to" placeholder="e.g. Owner, HDFC savings a/c"></label>
+            <label class="f">Reference<input type="text" name="reference" placeholder="e.g. deposit slip no."></label>
           </div>
           <div class="form-actions"><button class="btn" type="submit">Save handover</button></div>
         </form>
@@ -61,21 +67,33 @@
   </section>
 
   <section class="panel">
-    <div class="panel-head"><h2>Overdue</h2><span class="muted">{{ m.overdue_list|length }} payment{{ '' if m.overdue_list|length == 1 else 's' }}</span></div>
-    {% if m.overdue_list %}
+    <div class="panel-head"><h2>Needs attention</h2><span class="muted">{{ m.attention|length }} month{{ '' if m.attention|length == 1 else 's' }} unpaid past the 15th</span></div>
+    {% if m.attention %}
     <table class="lux"><tbody>
-      {% for r in m.overdue_list[:8] %}{% set c = r.charge %}
+      {% for r in m.attention[:8] %}{% set c = r.charge %}
       <tr>
-        <td><strong>{{ c.tenancy.tenant.name }}</strong><div class="muted small">{{ c.tenancy.property.name }} · {{ period_label(c.period, True) }}</div></td>
-        <td><span class="pill pill-overdue">{{ r.days }} days</span></td>
-        <td class="num fig" style="font-size:20px">{{ c.amount|money }}</td>
-        <td class="num"><a class="btn btn-sm" href="{{ url_for('rent', month=c.period) }}#c{{ c.id }}">Record payment</a></td>
+        <td style="min-width:200px"><strong>{{ c.tenancy.tenant.name }}</strong> <span class="muted small">· {{ period_label(c.period, True) }}</span><div class="muted small">{{ c.tenancy.property.name }}</div>
+          <div style="margin-top:6px"><span class="pill pill-{{ r.key }}">{{ r.label }} · {{ r.days }}d</span></div></td>
+        <td class="num fig" style="font-size:20px">{{ c.balance|money }}</td>
+        <td class="num"><a class="btn btn-sm" href="{{ url_for('rent', month=c.period) }}#c{{ c.id }}">Record</a></td>
       </tr>{% endfor %}
     </tbody></table>
-    {% if m.overdue_list|length > 8 %}<p class="muted small">And {{ m.overdue_list|length - 8 }} more on the Rent screen.</p>{% endif %}
-    {% else %}<div class="empty">Nothing overdue. Well done.</div>{% endif %}
+    {% if m.attention|length > 8 %}<p class="muted small">And {{ m.attention|length - 8 }} more on the Rent screen.</p>{% endif %}
+    {% else %}<div class="empty">Nothing late. Well done.</div>{% endif %}
   </section>
 </div>
+
+{% if m.laggards %}
+<section class="panel" style="margin-top:24px;border-left:3px solid var(--s-laggard)">
+  <div class="panel-head"><h2>Laggards</h2><span class="muted small">Tenants with rent more than 90 days late</span></div>
+  <table class="lux"><thead><tr><th>Tenant</th><th>Property</th><th class="num">Months</th><th class="num">Oldest</th><th class="num">Owed</th><th></th></tr></thead><tbody>
+  {% for r in m.laggards %}<tr><td><strong>{{ r.tenancy.tenant.name }}</strong><div class="muted small">{{ r.tenancy.tenant.phone or '' }}</div></td>
+    <td><a href="{{ url_for('property_detail', pid=r.tenancy.property.id) }}">{{ r.tenancy.property.name }}</a></td>
+    <td class="num">{{ r.months }}</td><td class="num">{{ r.days }} days</td><td class="num fig" style="font-size:20px">{{ r.amount|money }}</td>
+    <td class="num"><a class="btn btn-sm" href="{{ url_for('property_detail', pid=r.tenancy.property.id) }}">Open</a></td></tr>{% endfor %}
+  </tbody></table>
+</section>
+{% endif %}
 
 <section class="panel" style="margin-top:24px">
   <div class="panel-head"><h2>Last 12 months</h2><span class="muted small">Expected and collected rent, with expenses</span></div>
@@ -83,24 +101,32 @@
 </section>
 
 <section class="panel" style="margin-top:24px">
-  <div class="panel-head"><h2>By property</h2><span class="muted small">Totals for the financial year from {{ period_label(m.fy) }}</span></div>
+  <div class="panel-head"><h2>By property</h2><span class="muted small">Collected for the financial year from {{ period_label(m.fy) }}</span></div>
   <div class="tbl-wrap"><table class="lux">
-    <thead><tr><th>Property</th><th>Tenant</th><th class="num">Rent</th><th>{{ nav.label }}</th><th>Last paid</th><th class="num">Collected (FY)</th><th class="num">Expenses (FY)</th></tr></thead>
+    <thead><tr><th>Property</th><th>Tenant</th><th class="num">Rent</th><th>{{ nav.label }}</th><th>Last paid</th><th class="num">Owed</th><th class="num">Collected (FY)</th></tr></thead>
     <tbody>
     {% for r in m.rows %}
       <tr>
-        <td><a href="{{ url_for('property_detail', pid=r.property.id) }}"><strong>{{ r.property.name }}</strong></a><div class="muted small">{{ r.property.city or '' }}{% if r.property.operator %} · {{ r.property.operator.name }}{% endif %}</div></td>
+        <td><a href="{{ url_for('property_detail', pid=r.property.id) }}"><strong>{{ r.property.name }}</strong></a><div class="muted small">{{ r.property.group.name if r.property.group else 'No group' }}{% if r.property.operator %} · {{ r.property.operator.name }}{% endif %}</div></td>
         <td>{{ r.tenancy.tenant.name if r.tenancy else '' }}</td>
         <td class="num">{{ r.tenancy.monthly_rent|money if r.tenancy else '' }}</td>
         <td>{% if r.status %}{{ pill(r.status) }}{% elif not r.tenancy %}<span class="pill pill-vacant">Vacant</span>{% endif %}</td>
         <td class="muted">{{ r.last_paid|d }}</td>
+        <td class="num">{{ r.owed|money if r.owed else '—' }}</td>
         <td class="num">{{ r.ytd|money }}</td>
-        <td class="num">{{ r.ytd_exp|money }}</td>
       </tr>
-    {% else %}<tr><td colspan="7" class="empty">No properties yet. Add one in Admin → Properties.</td></tr>{% endfor %}
+    {% else %}<tr><td colspan="7" class="empty">No properties yet. Add one in Admin → Properties & tenants.</td></tr>{% endfor %}
     </tbody>
   </table></div>
 </section>
+
+{% if m.group_exp %}
+<section class="panel" style="margin-top:24px">
+  <div class="panel-head"><h2>Expenses by group</h2><span class="muted small">Financial year from {{ period_label(m.fy) }}</span></div>
+  <table class="lux"><tbody>{% for name, amt in m.group_exp %}<tr><td>{{ name }}</td><td class="num">{{ amt|money }}</td></tr>{% endfor %}</tbody>
+  <tfoot><tr><td>Total</td><td class="num">{{ m.group_exp|sum(attribute=1)|money }}</td></tr></tfoot></table>
+</section>
+{% endif %}
 {% endblock %}
 {% block scripts %}
 <script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}"></script>
