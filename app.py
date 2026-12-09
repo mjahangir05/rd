@@ -45,7 +45,10 @@ def money(n, currency="INR"):
 
 
 def fmt_date(d, fmt="%-d %b %Y"):
-    return d.strftime(fmt) if d else ""
+    """Format a date. "%-d" (day without a leading zero) is filled in here because Windows strftime lacks it."""
+    if not d:
+        return ""
+    return d.strftime(fmt.replace("%-d", str(d.day)))
 
 
 def parse_amount(v):

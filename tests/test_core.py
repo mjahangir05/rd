@@ -4,7 +4,7 @@ import pytest
 from flask import g
 
 import services as S
-from app import create_app, indian_number
+from app import create_app, fmt_date, indian_number
 from models import (CashHandover, Category, Deposit, Expense, PaymentMethod, Property, RentCharge, Tenancy,
                     Tenant, User, db)
 from seed import seed_lists
@@ -241,3 +241,11 @@ def test_money_format_and_hide_wrapper(app, owner):
     add_tenant(owner, "Flat A")
     r = owner.get("/")
     assert '<span class="amt"><span class="amt-v">₹20,000</span>' in r.text
+
+
+def test_date_format_works_on_windows():
+    # Windows strftime rejects "%-d", so fmt_date must never pass it through.
+    assert fmt_date(date(2026, 12, 9)) == "9 Dec 2026"
+    assert fmt_date(date(2026, 12, 9), "%-d %b") == "9 Dec"
+    assert fmt_date(date(2026, 12, 19), "%b %Y") == "Dec 2026"
+    assert fmt_date(None) == ""
